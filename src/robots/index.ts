@@ -17,6 +17,8 @@ const loadedSpeed = 0.75
 export const margin = 15
 // A charging robot leaves early for work once it has this much battery.
 export const leaveDockAt = 60
+// Battery a robot still has left when it reaches a dock, so it never arrives at 0.
+export const dockReserve = 5
 // Extra tiles a robot will drive to get around another robot instead of waiting.
 export const detourSlack = 4
 
@@ -155,12 +157,12 @@ export function plan(s: Snapshot, hive: Bonuses): Event[] {
 
   // Battery guard: never make a move after which the robot could no longer
   // reach a dock (its reserved one, or else the nearest). A robot that may
-  // not move just waits; this keeps every battery above zero.
+  // not move just waits; this keeps every battery at or above dockReserve.
   const step = (r: Robot, next: Tile) => {
     const dock = r.dock !== null
       ? lanesDistance(s, next, s.map.docks[r.dock])
       : nearestDock(s, next)
-    if (r.battery - (r.loaded ? 2 : 1) < dock) return false
+    if (r.battery - (r.loaded ? 2 : 1) - dockReserve < dock) return false
     events.push({ type: 'move', robot: r.id, to: next })
     occupied.add(key(next))
     return true
@@ -244,7 +246,7 @@ export function plan(s: Snapshot, hive: Bonuses): Event[] {
     if (r.battery < 100 && !left) {
       const dock = s.map.docks
         .map((d, index) => ({ index, distance: lanesDistance(s, r.at, d) }))
-        .filter(d => !takenDocks.has(d.index) && d.distance <= r.battery)
+        .filter(d => !takenDocks.has(d.index) && d.distance + dockReserve <= r.battery)
         .sort((a, b) => a.distance - b.distance)[0]
       if (dock) {
         events.push({ type: 'reserveDock', robot: r.id, index: dock.index })
@@ -256,7 +258,7 @@ export function plan(s: Snapshot, hive: Bonuses): Event[] {
       if (low.has(r.id)) {
         const closest = s.map.docks
           .map((d, index) => ({ d, index, distance: lanesDistance(s, r.at, d) }))
-          .filter(x => x.distance <= r.battery)
+          .filter(x => x.distance + dockReserve <= r.battery)
           .sort((a, b) => a.distance - b.distance)[0]
         const next = closest && route(s, r.at, closest.d)?.[0]
         if (next && !same(next, closest.d) && !occupied.has(key(next))) step(r, next)
