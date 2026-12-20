@@ -108,3 +108,15 @@ test('random starts never jam, collide or run a battery flat', () => {
     assert.ok(shift(s) >= 8, `trial ${trial} stalled`)
   }
 })
+
+test('no robot drains its battery below the dock reserve in any standard shift', async () => {
+  const { dockReserve } = await import('../src/robots/index.ts')
+  const shifts = { hive: { mode: 'hive' }, 'hive ×2': { mode: 'hive', multiplier: 2 }, independent: { mode: 'independent' } }
+  for (const [name, options] of Object.entries(shifts)) {
+    const s = sample()
+    command(s, { type: 'reset', ...options })
+    let low = Infinity
+    while (s.time < duration) { step(s); for (const r of s.robots) low = Math.min(low, r.battery) }
+    assert.ok(low >= dockReserve, `${name}: battery fell to ${low}`)
+  }
+})
