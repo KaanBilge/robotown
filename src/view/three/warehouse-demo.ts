@@ -1,5 +1,6 @@
 // Standalone preview of the warehouse scene, moved by the preview driver. Not part of the app entry.
 import { tick, type WarehouseSnapshot } from '../../shared/warehouse.ts'
+import { createHud } from './hud.ts'
 import { Replay } from './replay.ts'
 import { createWarehouse, type WarehouseSelection } from './warehouse.ts'
 
@@ -7,6 +8,7 @@ let sim = new Replay()
 let running = true, speed = 1, elapsed = 0, last = performance.now(), selected: WarehouseSelection = null
 const $ = (id: string) => document.getElementById(id)!
 const scene = createWarehouse($('floor') as HTMLCanvasElement, value => { selected = value })
+const hud = createHud($('metrics'))
 
 $('play').onclick = () => {
   running = !running
@@ -19,6 +21,11 @@ speeds.forEach(b => b.onclick = () => {
   speeds.forEach(o => o.classList.toggle('on', o === b))
 })
 $('reset').onclick = () => { sim = new Replay(); elapsed = 0; selected = null }
+$('metrics-toggle').onclick = () => {
+  const open = $('metrics').toggleAttribute('hidden') === false
+  $('metrics-toggle').classList.toggle('on', open)
+  $('metrics-toggle').setAttribute('aria-expanded', String(open))
+}
 $('in').onclick = () => scene.zoom(0.25)
 $('out').onclick = () => scene.zoom(-0.25)
 $('home').onclick = () => scene.zoom(0)
@@ -47,13 +54,13 @@ function describe(s: WarehouseSnapshot, value: WarehouseSelection) {
 
 function advance(seconds: number) {
   elapsed += seconds
-  while (elapsed >= tick) { sim.step(); elapsed -= tick }
+  while (elapsed >= tick) { sim.step(); hud.record(sim.s); elapsed -= tick }
 }
 function show() {
   scene.update(sim.s, selected, elapsed)
   const { metrics: m, time } = sim.s
-  $('hud').textContent = `${time.toFixed(0)} s · received ${m.received} · stored ${m.stored} · shipped ${m.shipped} · ` +
-    `open orders ${m.backlog} · mean lead ${m.shipped ? (m.leadTime / m.shipped).toFixed(0) : 0} s\n${describe(sim.s, selected)}`
+  hud.show(sim.s)
+  $('hud').textContent = `${time.toFixed(0)} s · received ${m.received} · stored ${m.stored}\n${describe(sim.s, selected)}`
 }
 function frame(now: number) {
   if (running) advance(Math.min(0.1, (now - last) / 1000) * speed)
