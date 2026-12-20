@@ -1,4 +1,4 @@
-import { cycleSeconds, duration, pallet, tick, transferSeconds, type Command, type Event, type Rejection, type Snapshot } from '../shared/contracts.ts'
+import { cycleSeconds, duration, fetchSeconds, pallet, tick, transferSeconds, type Command, type Event, type Rejection, type Snapshot } from '../shared/contracts.ts'
 import { sample } from '../shared/fixture.ts'
 import { priorities, shortageDelta } from '../hive/index.ts'
 import { plan, leaveDockAt } from '../robots/index.ts'
@@ -25,6 +25,12 @@ function requests(s: Snapshot) {
 
 // Applies one event, or returns the rule it breaks and leaves the state untouched.
 // A load stays with its source until the final tick of the fork transfer.
+// The single rail robot fetches one pallet at a time, in the order it hears about them.
+function fetch(s: Snapshot, r: Snapshot['robots'][number]) {
+  r.palletReadyAt = Math.max(s.railFreeAt, s.time) + fetchSeconds
+  s.railFreeAt = r.palletReadyAt
+}
+
 // Pickup/deliver remain the atomic handoffs for scripted factory events.
 function perform(s: Snapshot, e: Event, occupied: Set<string>): string | null {
   const r = s.robots.find(r => r.id === e.robot)
@@ -32,6 +38,8 @@ function perform(s: Snapshot, e: Event, occupied: Set<string>): string | null {
   // Talking never waits: a robot can broadcast while it travels or transfers a load.
   if (e.type === 'say') {
     s.messages.push({ ...e.message, from: r.id })
+    // The rail robot hears claims and starts fetching that pallet straight away.
+    if (e.message.kind === 'claim' && r.job === e.message.cell && r.palletReadyAt === null) fetch(s, r)
     return null
   }
   if (r.travelRemaining > 0) return 'still travelling'
@@ -64,6 +72,10 @@ function perform(s: Snapshot, e: Event, occupied: Set<string>): string | null {
       if (r.loaded) return 'already loaded'
       if (!sameTile(r.at,s.map.warehouse)) return 'not at the warehouse'
       if (e.type === 'startPickup') {
+        // Without a heard claim, the rail robot only starts fetching when the robot arrives.
+        if (r.palletReadyAt === null) fetch(s, r)
+        if (s.time < r.palletReadyAt! - 1e-9) return 'pallet not ready'
+        r.palletReadyAt = null
         r.busy = 'pickup'
         r.busyFor = transferSeconds
       } else {

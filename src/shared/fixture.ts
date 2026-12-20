@@ -20,9 +20,9 @@ export function sample(mode: Mode = 'hive'): Snapshot {
     robots: [1,2,3,4,5,6].map(id => ({
       id, at: [id*2,4], from: [id*2,4], busy: null, busyFor: 0,
       battery: 100, job: null, loaded: false,
-      dock: null, travelRemaining: 0
+      dock: null, travelRemaining: 0, palletReadyAt: null
     })),
     requests: [...ids], metrics: { shortage: 0, units: 0, deliveries: 0 },
-    messages: [], policy: 'Rule-based', multiplier: 1, schedule: { ...schedules.standard }
+    messages: [], policy: 'Rule-based', multiplier: 1, schedule: { ...schedules.standard }, railFreeAt: 0
   }
 }

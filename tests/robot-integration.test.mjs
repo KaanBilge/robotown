@@ -57,7 +57,7 @@ test('a robot yields to an occupied tile, retries and waits for travel to finish
   step(s)
   assert.deepEqual(s.robots[0].at, [8,4])
   while (s.robots[1].travelRemaining > 0) {
-    assert.deepEqual(plan(s, priorities(s)), [])
+    assert.deepEqual(plan(s, priorities(s)).filter(e => e.type !== 'say'), [])
     step(s)
   }
   step(s)
