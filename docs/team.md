@@ -35,7 +35,48 @@ If charging is unfinished, use the same generous battery budget for both demo ru
 
 1. The browser sends reset, rush or disconnect through `command`. Play/pause belongs to the browser. Reset creates a clean shift. Manual disruptions belong in a separate demo run.
 2. Each `step` starts a scheduled rush at second 60, calls `priorities(s)` for per-cell bonuses in seconds, then calls `plan(s, bonuses)` for ordered events. The robots module owns all route and reservation decisions. The starter planner emits claims only.
-3. Person 1 applies events, counts empty cells, advances production, updates travel timers and requests, then advances time by 0.25 seconds. The starter reducer trusts the planner for physical legality. A request is keyed by cell ID and stays suppressed while a robot has that job.
-4. The view receives the updated state through the render function returned by `mount(send)`. Save completed results before reset. Use the same step function without browser timers for headless runs.
+3. Person 1 applies events, counts empty cells, advances production, updates travel timers and requests, then advances time by 0.25 seconds. A request is keyed by cell ID and stays suppressed while a robot has that job.
+4. The view receives the updated state through the render function returned by `mount(send)`. Save completed results before reset.
+
+### Event rules
+
+The factory checks every event and applies them in the order given. An illegal event changes nothing. `apply` and `step` return each one as `{ event, reason }`, and the browser logs them to the console. Retry on a later tick.
+
+Every event is refused while the robot is travelling or in the middle of a transfer.
+
+| Event | Accepted when |
+|---|---|
+| claim | The robot has no job and no dock, and the cell's request is open. |
+| move | The target is the next tile along a one-way lane, no robot occupies it, and the battery covers the cost of 1 empty or 2 loaded. |
+| startPickup | The robot has a job, is unloaded and stands on the warehouse tile. The load arrives after `transferSeconds`. |
+| startDelivery | The robot is loaded, stands on its job's cell tile and the cell holds at most four crates. The stock arrives after `transferSeconds`. |
+| pickup, deliver | Same conditions as the start events, applied at once. The factory emits these itself when a transfer finishes. Scripts may use them directly. |
+| reserveDock | The robot has no job and no dock, the index exists and no robot holds that dock. |
+| charge | The robot stands on the dock it reserved. |
+| releaseDock | The robot stands on the dock it reserved with at least 60 battery. A robot that has not arrived may also release, when another robot with no job, no dock and less than 100 battery is already standing on that dock. |
+| say | Always, even while travelling or transferring. The factory stamps the sender's ID on the message and puts it in `snapshot.messages`. |
+
+A tile is occupied for the whole tick by any robot that starts the tick on it, and stays occupied until a robot leaving it has finished travelling. A follower can therefore enter only after the leader arrives at its next tile.
+
+### Messages, policy and schedules
+
+- **Messages.** Each tick the planner reads `snapshot.messages`, which holds what robots said on the previous tick. The factory then clears the list and refills it from this tick's `say` events, so the view sees the current tick's messages.
+- **Policy and multiplier.** `snapshot.policy` is `Rule-based` or `Learned` and `snapshot.multiplier` scales the Hive bonuses. A fresh sample has `Rule-based` and 1. `reset` can set both.
+- **Demand schedules.** `snapshot.schedule` is `{ rushAt, rushFor, cell }`: that cell consumes at double rate for `rushFor` seconds from `rushAt`. `schedules` in [contracts.ts](../src/shared/contracts.ts) has `standard` (F at 60 s for 45 s, the demo shift), `training` (D at 30 s for 60 s) and `evaluation` (B at 90 s for 45 s). `reset` installs one and defaults to `standard`. The Rush button still doubles the schedule's cell for 45 seconds.
+
+### Headless runs
+
+`step(s, planner?)` advances one tick. `runShift(options)` from [run.ts](../src/factory/run.ts) runs all 720 ticks on a fresh sample and returns `{ mode, policy, multiplier, shortage, units, deliveries, rejected }`.
+
+| Option | Use |
+|---|---|
+| `mode` | Required. `hive` or `independent`. |
+| `policy`, `multiplier` | The Hive policy label and bonus multiplier for the shift. |
+| `schedule` | The demand surge. Train on `schedules.training` and report on `schedules.evaluation`. |
+| `setup(s)` | Edit the fresh state before the first tick, for example to vary starting stock. |
+| `each(s)` | Runs before every tick, for example to disconnect the Hive at a given second. |
+| `planner(s)` | Replace dispatch, for example with scripted events. |
+
+Shifts are deterministic, so one schedule gives one result per multiplier. Use `setup` to vary the start if training needs more than one sample per arm.
 
 Coordinates are integer [x,y] tiles from the top left. Station positions are service tiles on the lanes. Draw buildings beside those tiles. Move one cardinal tile when travelRemaining is zero and wait for it to expire before another move or service event. Robot IDs start at 1. Dock indices start at 0. Cell progress is the fraction of one cycle completed. Stock counts crates. A pallet holds four crates and capacity is eight per cell.

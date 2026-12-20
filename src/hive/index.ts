@@ -5,7 +5,7 @@ export function priorities(s: Snapshot): Bonuses {
   if (s.mode === 'hive') {
     for (const c of s.cells) {
       const seconds = (c.stock - c.progress) * cycleSeconds(s,c)
-      result[c.id] = Math.max(0, 30 - seconds)
+      result[c.id] = s.multiplier * Math.max(0, 30 - seconds)
     }
   }
   return result

@@ -19,6 +19,26 @@ Open the local URL printed by Vite. Run `npm test` and `npm run build` before me
 
 **[Pick your role and first use case](docs/team.md)** · [Shared types](src/shared/contracts.ts) · [Sample factory](src/shared/fixture.ts) · [Executable examples](tests/contracts.test.mjs)
 
+## Final sprint: who owns what (16:30–17:45)
+
+Everyone starts from this branch. Search for `TODO(<name>)` to find your tasks. Shared types live in [contracts.ts](src/shared/contracts.ts): robot `Message`s, the `say` event, `snapshot.messages`, `snapshot.policy` and `snapshot.multiplier`. Change them only through Person 4.
+
+| Who | Owns | Start here | Done when |
+|---|---|---|---|
+| Kaan · visuals | `src/view/`, `index.html` | [scene.ts](src/view/scene.ts) | 3D floor with one-way lanes, moving robots and crates, collision boxes, robot messages and policy label on screen. |
+| sude · robot communication | `src/robots/` | [comms.ts](src/robots/comms.ts) | Robots broadcast claim, path, low-battery and yield messages, and share low cells peer to peer when the Hive is disconnected. |
+| Person 3 · RL and evaluation | `src/hive/`, `scripts/` | [train.ts](src/hive/train.ts), `npm run train` | The bandit learns a multiplier on the training schedule; the table compares independent, rule-based and learned on the held-out one. |
+| Person 4 · integration | `src/factory/`, `src/shared/`, `src/main.ts` | [run.ts](src/factory/run.ts) | Demand schedules for training and evaluation, saved results shown side by side, tests green, PRs merged. |
+
+| Time | Checkpoint |
+|---|---|
+| 16:45 | Template merged; everyone branches from main. |
+| 17:10 | Every part merged, even with placeholder visuals. |
+| 17:25 | Feature freeze. Run matched shifts and record the numbers. |
+| 17:35 | Rehearse: independent, rule-based Hive, learned Hive, then Disconnect Hive with robots talking. |
+
+If RL isn't ready, demo the rule-based Hive.
+
 ## Experiment
 
 **Four people · Three hours · One live experiment**

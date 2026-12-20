@@ -1,5 +1,9 @@
-import { ids, pallet, type Mode, type Snapshot, type Tile } from './contracts.ts'
+import { ids, pallet, schedules, type Mode, type Snapshot, type Tile } from './contracts.ts'
 
+// Cycle times are 1.5 times the original 5, 7, 9, 6, 8 and 10 s. Four robots then meet
+// roughly 70% of demand, where the Hive reduced shortage most in matched runs. At the
+// original times independent dispatch did better. Re-run the comparison after any
+// change to the planner or to travel speed, because the best point moves with both.
 export function sample(mode: Mode = 'hive'): Snapshot {
   const lanes: Tile[] = []
   for (let y = 0; y <= 8; y++)
@@ -11,13 +15,14 @@ export function sample(mode: Mode = 'hive'): Snapshot {
     cells: ids.map((id,i) => ({
       id, part: (['red','blue','gold'] as const)[i%3],
       at: [[2,5,10][i%3], i < 3 ? 0 : 4],
-      stock: pallet, cycle: [5,7,9,6,8,10][i], progress: 0
+      stock: pallet, cycle: [7.5,10.5,13.5,9,12,15][i], progress: 0
     })),
     robots: [1,2,3,4].map(id => ({
       id, at: [id*2,4], from: [id*2,4], busy: null, busyFor: 0,
       battery: 100, job: null, loaded: false,
       dock: null, travelRemaining: 0
     })),
-    requests: [...ids], metrics: { shortage: 0, units: 0, deliveries: 0 }
+    requests: [...ids], metrics: { shortage: 0, units: 0, deliveries: 0 },
+    messages: [], policy: 'Rule-based', multiplier: 1, schedule: { ...schedules.standard }
   }
 }

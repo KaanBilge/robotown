@@ -30,9 +30,9 @@ test('claims are unique and disconnect preserves jobs', () => {
 test('rush is deterministic and reset restores initial state', () => {
   const s = sample()
   for (let i=0;i<241;i++) step(s)
-  assert.equal(cycleSeconds(s,s.cells[5]),5)
+  assert.equal(cycleSeconds(s,s.cells[5]),s.cells[5].cycle/2)
   while (s.time < 105) step(s)
-  assert.equal(cycleSeconds(s,s.cells[5]),10)
+  assert.equal(cycleSeconds(s,s.cells[5]),s.cells[5].cycle)
   command(s,{type:'reset',mode:'independent'})
   assert.deepEqual(s,sample('independent'))
 })

@@ -25,11 +25,18 @@ export function slotPosition(cell: Cell, slot: number): Position {
   return [stationX(cell)+(slot ? -.4 : .4), .25, cell.at[1]+1.18]
 }
 
-function lift(a: Position,b: Position,t: number): Position {
-  // Lift clear, extend the forks, then lower onto the support.
-  const slide = Math.min(1, Math.max(0, (t-.18)/.64))
-  const f = slide*slide*(3-2*slide)
-  return [a[0]+(b[0]-a[0])*f, a[1]+(b[1]-a[1])*t+.23*Math.sin(Math.PI*t), a[2]+(b[2]-a[2])*f]
+const ease = (t: number, from: number, to: number) => {
+  const k = Math.min(1, Math.max(0, (t-from)/(to-from)))
+  return k*k*(3-2*k)
+}
+
+// Lift clear, then move along one axis at a time so a pallet never sweeps
+// diagonally through the neighbouring slot. Deliveries shift sideways over
+// the lane first and then reach in; pickups reach out first and then shift.
+export function lift(a: Position,b: Position,t: number, sidewaysFirst = true): Position {
+  const first = ease(t,.18,.5), second = ease(t,.5,.82)
+  const fx = sidewaysFirst ? first : second, fz = sidewaysFirst ? second : first
+  return [a[0]+(b[0]-a[0])*fx, a[1]+(b[1]-a[1])*t+.23*Math.sin(Math.PI*t), a[2]+(b[2]-a[2])*fz]
 }
 
 const dt = 1/90
@@ -56,6 +63,9 @@ export class Load {
     this.world.defaultContactMaterial.restitution = .035
     this.base = new Body({ type:Body.KINEMATIC, shape:new Box(new Vec3(.35,palletThickness/2,.33)),
       position:new Vec3(x,y+palletThickness/2,z) })
+    // A sleeping kinematic body ignores its velocity, so the boxes would
+    // slide off a pallet that stopped following its robot.
+    this.base.allowSleep = false
     this.world.addBody(this.base)
     for (let i=0;i<count;i++) {
       const height = y+palletThickness+(i+.5)*boxSize[1]
@@ -142,7 +152,7 @@ export class Pallets {
           this.loads.push(incoming)
         }
         const f = 1-Math.max(0,truck.busyFor-elapsed)/transferSeconds
-        const to = truck.busy==='pickup' ? lift(platform,deck,f) :
+        const to = truck.busy==='pickup' ? lift(platform,deck,f,false) :
           truck.busy==='deliver' ? lift(deck,slotPosition(c,incoming.slot),f) : deck
         incoming.advance(to,steps)
       }
