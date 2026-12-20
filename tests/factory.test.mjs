@@ -90,7 +90,7 @@ test('illegal events are rejected with a reason and change nothing', () => {
     ['not at the cell', set(1,{ job: 'A', loaded: true }), { type: 'startDelivery', robot: 1 }],
     ['cell has no free slot', s => { s.cells[3].stock = 5; set(1,{ job: 'D', loaded: true })(s) }, { type: 'deliver', robot: 1 }],
     ['robot has a job', set(1,{ job: 'A' }), { type: 'reserveDock', robot: 1, index: 0 }],
-    ['unknown dock', s => {}, { type: 'reserveDock', robot: 1, index: 2 }],
+    ['unknown dock', s => {}, { type: 'reserveDock', robot: 1, index: 9 }],
     ['dock taken', set(2,{ dock: 0 }), { type: 'reserveDock', robot: 1, index: 0 }],
     ['robot already holds a dock', set(1,{ dock: 1 }), { type: 'reserveDock', robot: 1, index: 0 }],
     ['no dock reserved', s => {}, { type: 'releaseDock', robot: 1 }],
@@ -166,11 +166,11 @@ test('a headless shift runs all 720 ticks and repeats exactly', () => {
   const totals = { mode: 'independent', policy: 'Rule-based', multiplier: 1, deliveries: 0, rejected: 0 }
   const first = runShift(idle)
   assert.deepEqual(first,runShift(idle))
-  // Unsupplied cells finish their 24 starting crates, then stop at 30, 42, 54, 36, 48 and 60 s.
-  assert.deepEqual(first,{ ...totals, shortage: 810, units: 24 })
+  // Unsupplied cells finish their 24 starting crates, then stop at 20, 28, 36, 24, 32 and 40 s.
+  assert.deepEqual(first,{ ...totals, shortage: 900, units: 24 })
 
   const starved = runShift({ ...idle, setup: s => { s.cells[5].stock = 0 } })
-  assert.deepEqual(starved,{ ...totals, shortage: 870, units: 20 })
+  assert.deepEqual(starved,{ ...totals, shortage: 940, units: 20 })
 
   for (const mode of ['independent','hive']) {
     const result = runShift({ mode })
@@ -202,7 +202,7 @@ test('a demand schedule moves the rush to another cell and time', () => {
   const full = schedule => runShift({ mode: 'independent', planner: idle, schedule,
     setup: s => { for (const c of s.cells) c.stock = 8 } })
   const [standard, training, evaluation] = [schedules.standard, schedules.training, schedules.evaluation].map(full)
-  assert.deepEqual([standard.shortage, training.shortage, evaluation.shortage],[570,561,540])
+  assert.deepEqual([standard.shortage, training.shortage, evaluation.shortage],[730,729,720])
   assert.deepEqual(full(schedules.training),training)
 })
 
