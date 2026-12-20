@@ -1,4 +1,5 @@
 import { cycleSeconds, duration, fetchSeconds, pallet, tick, transferSeconds, type Command, type Event, type Rejection, type Snapshot } from '../shared/contracts.ts'
+import { sense } from '../robots/sensing.ts'
 import { sample } from '../shared/fixture.ts'
 import { priorities, shortageDelta } from '../hive/index.ts'
 import { plan, leaveDockAt } from '../robots/index.ts'
@@ -171,6 +172,7 @@ export function step(s: Snapshot, planner: Planner = dispatch): Rejection[] {
   // The views interpolate on that basis. Keep the two in step.
   for (const r of s.robots) r.travelRemaining = Math.max(0,r.travelRemaining-tick)
   requests(s)
+  s.rays = sense(s)
   s.time += tick
   return rejected
 }
