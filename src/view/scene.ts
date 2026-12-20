@@ -1,11 +1,10 @@
-import { duration, pallet, tick, type CellId, type Snapshot, type Tile } from '../shared/contracts.ts'
+import { pallet, transferSeconds, type CellId, type Snapshot } from '../shared/contracts.ts'
 import { sameTile, traffic } from '../robots/lanes.ts'
 import { Iso, project, type Point } from './iso.ts'
 import { drawFactory, drawDock, stack } from './factory.ts'
 import { center, drawCell, drawRobot } from './models.ts'
 
 export type Selection = number | CellId | null
-type Pose = { at: Tile, from: Tile, started: number, loaded: boolean, job: CellId | null, transfer?: { cell: CellId, start: number } }
 const lerp = (a: number,b: number,t: number) => a + (b-a)*t
 const clamp = (v: number, limit: number) => Math.max(-limit, Math.min(limit, v))
 
@@ -13,11 +12,10 @@ export function scene(canvas: HTMLCanvasElement, select: (value: Selection) => v
   const c = canvas.getContext('2d')!
   const g = new Iso(c)
   const floor = document.createElement('canvas')
-  const poses = new Map<number, Pose>()
   const hits = new Map<Selection, Point>()
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   let zoom = 1, dx = 0, dy = 0, scale = 1, tx = 0, ty = 0
-  let state: Snapshot, selected: Selection = null, time = 0
+  let state: Snapshot, selected: Selection = null, elapsed = 0
   let map: Snapshot['map'] | undefined
   let routes: ReturnType<typeof traffic>
 
@@ -71,14 +69,11 @@ export function scene(canvas: HTMLCanvasElement, select: (value: Selection) => v
     const transfers: (()=>void)[] = []
     const labels: (()=>void)[] = []
     const labelSize = Math.max(1,Math.min(1.4,.5/scale))
-    const unloading = new Set<CellId>()
     for (const r of state.robots) {
-      const pose = poses.get(r.id)!
-      // Travel timers are rounded up to a whole simulation tick by the reducer.
-      const seconds = r.loaded ? Math.ceil(1/.75/tick)*tick : 1
-      const progress = reduced.matches || state.time >= duration ? 1 : Math.min(1,(time-pose.started)/seconds)
-      const x = lerp(pose.from[0],r.at[0],progress)
-      const y = lerp(pose.from[1],r.at[1],progress)
+      const speed = r.loaded ? .75 : 1
+      const progress = reduced.matches ? 1 : 1-Math.max(0,r.travelRemaining-elapsed)*speed
+      const x = lerp(r.from[0],r.at[0],progress)
+      const y = lerp(r.from[1],r.at[1],progress)
       const [u,v] = project(x,y)
       const charging = r.dock !== null && sameTile(r.at,map.docks[r.dock]) && r.travelRemaining===0
       const active = selected === r.id
@@ -92,21 +87,20 @@ export function scene(canvas: HTMLCanvasElement, select: (value: Selection) => v
           c.setLineDash([])
         }
       }
-      const transfer = pose.transfer
-      const t = transfer && !reduced.matches && state.time<duration ? Math.min(1,(time-transfer.start)/.62) : 1
-      if (transfer && !r.loaded && t<1) unloading.add(transfer.cell)
-      const cell = state.cells.find(cell=>cell.id===(r.loaded ? r.job : transfer?.cell))
+      const transfer = r.busy && !reduced.matches
+      const t = 1-Math.max(0,r.busyFor-elapsed)/transferSeconds
+      const cell = state.cells.find(cell=>cell.id===r.job)
       objects.push({ depth:v, paint: () => {
         drawRobot(g,x,y,active,charging)
-        if (r.loaded && cell && t===1) stack(g,x,y,.66,cell.part,pallet)
+        if (r.loaded && cell && !transfer) stack(g,x,y,.66,cell.part,pallet)
       }})
-      if (cell && t<1) {
+      if (cell && transfer) {
         // The stack clears the machine as one piece, then settles into a free slot.
         const [cx,cy] = center(cell)
         const [hx,hy] = map.warehouse
-        const px = r.loaded ? hx : cx+(cell.stock>pallet ? -.44 : .43)
-        const py = r.loaded ? hy-.98 : cy+.51
-        const f = r.loaded ? 1-t : t
+        const px = r.loaded ? cx+(cell.stock ? -.44 : .43) : hx
+        const py = r.loaded ? cy+.51 : hy-.98
+        const f = r.loaded ? t : 1-t
         transfers.push(()=>stack(g,lerp(x,px,f),lerp(y,py,f),
           .66+Math.sin(t*Math.PI)*.72-f*.42,cell.part,pallet))
       }
@@ -114,7 +108,8 @@ export function scene(canvas: HTMLCanvasElement, select: (value: Selection) => v
       labels.push(() => {
         const size = Math.max(1,Math.min(1.65,.68/scale))
         const color = charging ? '#62ffb6' : active ? '#ffad53' : '#131e2df5'
-        g.label([u,v-(r.loaded ? 28+46*t : 28)], 'R'+r.id, active || charging ? '#121a21' : '#fff',
+        const load = transfer ? (r.loaded ? 1-t : t) : Number(r.loaded)
+        g.label([u,v-28-46*load], 'R'+r.id, active || charging ? '#121a21' : '#fff',
           'bold '+16*size+'px "Segoe UI", sans-serif', color,37*size,23*size)
       })
     }
@@ -123,8 +118,7 @@ export function scene(canvas: HTMLCanvasElement, select: (value: Selection) => v
       const [u,v] = project(x,y)
       hits.set(cell.id,[u,v-24])
       const rush = cell.id==='F' && state.time<state.rushUntil
-      objects.push({ depth: v, paint: () => drawCell(g,cell,selected===cell.id,rush,
-        Math.max(0,cell.stock-(unloading.has(cell.id) ? pallet : 0)),labelSize) })
+      objects.push({ depth: v, paint: () => drawCell(g,cell,selected===cell.id,rush,cell.stock,labelSize) })
     }
     objects.sort((a,b)=>a.depth-b.depth).forEach(o=>o.paint())
     transfers.forEach(paint=>paint())
@@ -133,26 +127,8 @@ export function scene(canvas: HTMLCanvasElement, select: (value: Selection) => v
 
   function update(s: Snapshot, value: Selection, fraction: number) {
     state = s
-    time = s.time+fraction
+    elapsed = fraction
     selected = value
-    for (const r of s.robots) {
-      const prev = poses.get(r.id)
-      if (!prev || !s.time) {
-        poses.set(r.id,{ at:r.at, from:r.at, started:0, loaded:r.loaded, job:r.job })
-        continue
-      }
-      if (!sameTile(prev.at,r.at)) {
-        prev.from = prev.at
-        prev.at = r.at
-        prev.started = s.time
-      }
-      if (prev.loaded !== r.loaded) {
-        const cell = r.job ?? prev.job
-        if (cell) prev.transfer = { cell, start: s.time }
-        prev.loaded = r.loaded
-      }
-      prev.job = r.job
-    }
     draw()
   }
 

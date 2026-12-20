@@ -5,6 +5,7 @@ import { sameTile } from '../robots/lanes.ts'
 import { crate, icon, type Icon } from './icons.ts'
 import { portrait } from './models.ts'
 import { scene, type Selection } from './scene.ts'
+import { spatial } from './spatial.ts'
 
 const el = (id: string) => document.getElementById(id)!
 const button = (id: string) => el(id) as HTMLButtonElement
@@ -27,7 +28,11 @@ export function mount(send: (action: Command | 'toggle') => void, setSpeed?: (sp
   let state: Snapshot, running = false, fraction = 0, selected: Selection = null
   let manual = false, disconnected = false, lastTick = -1
   let lastMode: Mode | undefined, lastRush = 0
-  const draw = scene(el('floor') as HTMLCanvasElement, select)
+  const canvas = el('floor') as HTMLCanvasElement
+  const is3D = !!canvas.getContext('webgl2',{alpha:true,antialias:true})
+  const draw = is3D ? spatial(canvas,select) : scene(canvas,select)
+  canvas.setAttribute('aria-label', is3D ? '3D factory. Drag to orbit, right-drag to pan, and scroll to zoom.' : 'Isometric factory overview')
+  button('zoom').title = 'Reset camera'
 
   function select(key: Selection) {
     selected = key === selected ? null : key
@@ -68,8 +73,9 @@ export function mount(send: (action: Command | 'toggle') => void, setSpeed?: (sp
   el('help').onclick = () => modal('Simulator guide', `
     <p>Keep six assembly cells supplied. Each yellow robot collects four crates at the warehouse and delivers them to one cell. Empty cells stop and turn red.</p>
     <p><strong>Hive</strong> gives priority to cells close to running out. <strong>Independent</strong> robots choose the fastest feasible trip. Switching modes resets the shift.</p>
-    <p><strong>Run</strong> starts the clock. Select a robot to see its route or a cell to check its request. Drag to pan and use the percentage to reset the view.</p>
-    <p><strong>Rush order</strong> doubles demand at F for 45 seconds. <strong>Disconnect</strong> turns off Hive guidance while robots finish their jobs. Both actions exclude the shift from comparisons.</p>`)
+    <p><strong>Run</strong> starts the clock. Select a robot to see its route or a cell to check its request. ${is3D?'Drag to orbit, right-drag to pan, and scroll to zoom.':'Drag to pan.'} Click the percentage to reset the view.</p>
+    <p><strong>Rush order</strong> doubles demand at F for 45 seconds. <strong>Disconnect</strong> turns off Hive guidance while robots finish their jobs. Both actions exclude the shift from comparisons.</p>
+    ${is3D ? '<p><a href="./src/view/three/demo.html" target="_blank" rel="noopener">Open the loose-crate physics demo</a> to see a tipping deck instead of the pallet forks.</p>' : ''}`)
   dialog.querySelector('button')!.onclick = () => dialog.close()
   dialog.onclick = e => { if (e.target === dialog && !dialog.matches(':hover')) dialog.close() }
   el('hive').onclick = () => reset('hive')
