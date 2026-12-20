@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { CellId, Robot, Snapshot, Tile } from '../../shared/contracts.ts'
-import { CrateWorld, binSpots, stack, type Crate } from './physics.ts'
+import { CrateWorld, binSpots, stack } from './physics.ts'
 import * as model from './models.ts'
 import { dims, partColor } from './models.ts'
 
@@ -139,12 +139,6 @@ export function createScene(canvas: HTMLCanvasElement, select: (value: Selection
     return Math.min(1, Math.max(0, 1 - (r.busyFor - elapsed)))
   }
 
-  function freeSpot(cell: CellId, at: Tile, mine: Crate[]) {
-    const spots = binSpots.map(([x, z]) => new THREE.Vector3(at[0] + x, dims.binTop + dims.crate / 2 + 0.002, at[1] + z))
-    return spots.find(p => !mine.some(c => Math.hypot(c.body.position.x - p.x, c.body.position.z - p.z) < 0.09)) ??
-      spots[mine.length % spots.length].setY(dims.binTop + dims.crate * 1.5 + 0.01)
-  }
-
   function deckSpot(v: RobotView, i: number, height = 0.004) {
     const [x, z] = stack[i % 4]
     return new THREE.Vector3(v.pos.x + x, deckTop + dims.crate / 2 + height + (i >= 4 ? dims.crate : 0), v.pos.z + z)
@@ -178,27 +172,42 @@ export function createScene(canvas: HTMLCanvasElement, select: (value: Selection
       }
     }
     for (const cell of s.cells) {
+      const spot = (i: number) => new THREE.Vector3(cell.at[0] + binSpots[i][0], dims.binTop + dims.crate / 2 + 0.002, cell.at[1] + binSpots[i][1])
       const mine = world.owned({ kind: 'cell', id: cell.id })
       const incoming = s.robots.some(r => r.busy === 'deliver' && r.job === cell.id) ? 4 : 0
       const target = cell.stock + incoming
       if (mine.length > target) {
-        // Consumption takes from the back of the bin first.
-        const settled = [...mine].sort((a, b) => b.body.position.z - a.body.position.z)
-        for (const c of settled.slice(0, mine.length - target)) world.consume(c, now)
+        // Consume from the pallet slot holding fewer crates, so one pallet empties before the next.
+        const group = (c: typeof mine[number]) => (c.slot ?? 0) < 4 ? 0 : 1
+        const count = [0, 1].map(g => mine.filter(c => c.slot !== null && group(c) === g).length)
+        const order = [...mine].sort((a, b) => {
+          const ga = a.slot === null ? 9 : count[group(a)] || 9, gb = b.slot === null ? 9 : count[group(b)] || 9
+          return ga - gb || (b.slot ?? 0) - (a.slot ?? 0)
+        })
+        for (const c of order.slice(0, mine.length - target)) world.consume(c, now)
       }
       const kept = world.owned({ kind: 'cell', id: cell.id })
-      for (let i = kept.length; i < target; i++)
-        world.spawn(cell.part, { kind: 'cell', id: cell.id }, freeSpot(cell.id, cell.at, world.owned({ kind: 'cell', id: cell.id })), now, true)
-      const [x, z] = cell.at
-      for (const c of world.owned({ kind: 'cell', id: cell.id })) {
-        const p = c.body.position
-        const inside = Math.abs(p.x - x) < dims.binHalfWidth && p.z > z + dims.binNear - 0.02 && p.z < z + dims.binFar && p.y > dims.binTop
-        if (!inside && now - c.since > 1.6) {
-          const others = world.owned({ kind: 'cell', id: cell.id }).filter(o => o !== c)
-          world.place(c, freeSpot(cell.id, cell.at, others))
-          c.since = now
-        }
+      const taken = () => new Set(world.owned({ kind: 'cell', id: cell.id }).map(c => c.slot).filter(i => i !== null))
+      const freeSlot = (near: THREE.Vector3) => {
+        const used = taken()
+        const free = binSpots.map((_, i) => i).filter(i => !used.has(i))
+        // Prefer the pallet slot that is completely empty, then the nearest spot.
+        const emptyGroup = [0, 1].find(g => ![0, 1, 2, 3].some(k => used.has(g * 4 + k)))
+        const pool = emptyGroup === undefined ? free : free.filter(i => Math.floor(i / 4) === emptyGroup)
+        return (pool.length ? pool : free).sort((a, b) => spot(a).distanceTo(near) - spot(b).distanceTo(near))[0]
       }
+      for (let i = kept.length; i < target; i++) {
+        const slot = freeSlot(spot(0))
+        const c = world.spawn(cell.part, { kind: 'cell', id: cell.id }, spot(slot ?? 0), now)
+        if (slot !== undefined) world.park(c, slot, spot(slot), now, true)
+      }
+      // Delivered crates tumble off the deck, then glide into their spot once they've had a moment.
+      for (const c of world.owned({ kind: 'cell', id: cell.id }))
+        if (c.slot === null && now - c.since > 0.55) {
+          const p = c.body.position
+          const slot = freeSlot(new THREE.Vector3(p.x, p.y, p.z))
+          if (slot !== undefined) world.park(c, slot, spot(slot), now)
+        }
     }
     for (const c of world.crates) if (c.dying === null && c.body.position.y < -0.5) c.since = -Infinity
   }
@@ -304,7 +313,7 @@ export function createScene(canvas: HTMLCanvasElement, select: (value: Selection
       const q = transfer(r, elapsed)
       // Deck lifts slightly for a pickup; for a delivery it tips toward the cell bin (+z) then levels.
       const lift = r.busy === 'pickup' && q !== null ? 0.06 * Math.sin(Math.PI * q) : 0
-      const tilt = r.busy === 'deliver' && q !== null ? 0.95 * smooth(0.05, 0.45, q) * (1 - smooth(0.78, 0.98, q)) : 0
+      const tilt = r.busy === 'deliver' && q !== null ? 0.6 * smooth(0.08, 0.5, q) * (1 - smooth(0.75, 0.98, q)) : 0
       v.lift = lift; v.tilt = tilt
       const m = v.model
       m.group.position.copy(v.pos)
