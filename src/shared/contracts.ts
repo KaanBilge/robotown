@@ -93,3 +93,16 @@ export const duration = 180
 export function cycleSeconds(s: Snapshot, c: Cell) {
   return c.id === s.schedule.cell && s.time < s.rushUntil ? c.cycle / 2 : c.cycle
 }
+
+// The shifts the browser can start, as the options each one sends with reset.
+// Learned uses the multiplier that `npm run train` picks.
+export const shifts = {
+  hive: { mode: 'hive', policy: 'Rule-based', multiplier: 1 },
+  learned: { mode: 'hive', policy: 'Learned', multiplier: 2 },
+  independent: { mode: 'independent' }
+} as const
+export type Shift = keyof typeof shifts
+
+// The policy only counts while the Hive is guiding robots, so it drops off on disconnect.
+export const shiftLabel = (s: Pick<Snapshot, 'mode' | 'policy'>) =>
+  s.mode === 'hive' ? `${s.policy} Hive` : 'Independent'
