@@ -13,6 +13,10 @@ export interface Crate {
   since: number
   /** Scene time the crate started fading out, once consumed. */
   dying: number | null
+  /** Bin spot index once the crate has been settled into its cell. */
+  slot: number | null
+  /** Kinematic glide into the bin spot, replacing free physics once settled. */
+  parked: { from: THREE.Vector3, fromQ: THREE.Quaternion, to: THREE.Vector3, t0: number } | null
 }
 
 const half = dims.crate / 2
@@ -61,7 +65,7 @@ export class CrateWorld {
     w.broadphase = new CANNON.SAPBroadphase(w)
     ;(w.solver as CANNON.GSSolver).iterations = 12
     w.defaultContactMaterial.friction = 0.5
-    w.addContactMaterial(new CANNON.ContactMaterial(this.crateMat, this.deckMat, { friction: 0.55, restitution: 0.02 }))
+    w.addContactMaterial(new CANNON.ContactMaterial(this.crateMat, this.deckMat, { friction: 0.3, restitution: 0 }))
     w.addContactMaterial(new CANNON.ContactMaterial(this.crateMat, this.crateMat, { friction: 0.6, restitution: 0.02 }))
     w.addContactMaterial(new CANNON.ContactMaterial(this.crateMat, this.groundMat, { friction: 0.7, restitution: 0.05 }))
     const ground = new CANNON.Body({ mass: 0, material: this.groundMat, shape: new CANNON.Plane() })
@@ -124,7 +128,7 @@ export class CrateWorld {
     const mesh = new THREE.Mesh(this.geometry, this.materials[part])
     mesh.castShadow = mesh.receiveShadow = true
     this.parent.add(mesh)
-    const crate: Crate = { body, mesh, part, owner, since: now, dying: null }
+    const crate: Crate = { body, mesh, part, owner, since: now, dying: null, slot: null, parked: null }
     this.crates.push(crate)
     this.sync(crate)
     return crate
@@ -136,6 +140,20 @@ export class CrateWorld {
     c.body.velocity.setZero()
     c.body.angularVelocity.setZero()
     c.body.wakeUp()
+  }
+
+  /**
+   * Settle a crate into a fixed bin spot. It becomes kinematic and glides there, so
+   * settled stock never jitters, stacks up or pokes through the bin walls.
+   */
+  park(c: Crate, slot: number, to: THREE.Vector3, now: number, instant = false) {
+    const p = c.body.position, q = c.body.quaternion
+    c.slot = slot
+    c.parked = { from: new THREE.Vector3(p.x, p.y, p.z), fromQ: new THREE.Quaternion(q.x, q.y, q.z, q.w), to, t0: instant ? -Infinity : now }
+    c.body.type = CANNON.Body.KINEMATIC
+    c.body.velocity.setZero()
+    c.body.angularVelocity.setZero()
+    c.body.updateMassProperties()
   }
 
   /** Remove a crate's body now and fade its mesh out. */
@@ -185,6 +203,16 @@ export class CrateWorld {
             if (c.dying === null && Math.abs(p.x - q.x) < 0.45 && Math.abs(p.z - q.z) < 0.45) c.body.wakeUp()
           }
       }
+      for (const c of this.crates) if (c.parked && c.dying === null) {
+        const k = Math.min(1, (now - c.parked.t0) / 0.35), e = k * k * (3 - 2 * k)
+        const at = c.parked.from.clone().lerp(c.parked.to, e)
+        at.y += 0.12 * Math.sin(Math.PI * e) * (k < 1 ? 1 : 0)
+        const q = c.parked.fromQ.clone().slerp(new THREE.Quaternion(), e)
+        c.body.position.set(at.x, at.y, at.z)
+        c.body.quaternion.set(q.x, q.y, q.z, q.w)
+        c.body.velocity.setZero()
+        c.body.angularVelocity.setZero()
+      }
       this.world.step(step)
     }
     for (const d of this.decks.values()) d.from = d.to
@@ -193,7 +221,6 @@ export class CrateWorld {
         const k = 1 - (now - c.dying) / 0.35
         if (k <= 0) { this.parent.remove(c.mesh); this.crates.splice(this.crates.indexOf(c), 1); continue }
         c.mesh.scale.setScalar(k)
-        c.mesh.position.y += dt * 0.6
         continue
       }
       this.sync(c)
