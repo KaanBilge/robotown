@@ -38,6 +38,9 @@ export type Message = { from: number } & (
   | { kind: 'yield', tile: Tile }
   | { kind: 'seen', cell: CellId, stock: number }
 )
+// One sensor ray: direction, tiles it reached, and the robot it hit (if any).
+// A ray with no hit stopped at a wall or at its full range.
+export interface Ray { dir: Tile, range: number, hit: Tile | null, robot: number | null }
 export interface Snapshot {
   time: number
   mode: Mode
@@ -56,6 +59,8 @@ export interface Snapshot {
   schedule: Schedule
   // When the warehouse rail robot finishes its current fetch. It fetches one pallet at a time.
   railFreeAt: number
+  // Each robot's sensor rays after the last tick, keyed by robot ID (for the 3D view).
+  rays: Record<number, Ray[]>
 }
 // One demand surge per shift: `cell` consumes at double rate from `rushAt` for `rushFor` seconds.
 export interface Schedule { rushAt: number, rushFor: number, cell: CellId }

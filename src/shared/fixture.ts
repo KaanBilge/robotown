@@ -23,6 +23,6 @@ export function sample(mode: Mode = 'hive'): Snapshot {
       dock: null, travelRemaining: 0, palletReadyAt: null
     })),
     requests: [...ids], metrics: { shortage: 0, units: 0, deliveries: 0 },
-    messages: [], policy: 'Rule-based', multiplier: 1, schedule: { ...schedules.standard }, railFreeAt: 0
+    messages: [], policy: 'Rule-based', multiplier: 1, schedule: { ...schedules.standard }, railFreeAt: 0, rays: {}
   }
 }

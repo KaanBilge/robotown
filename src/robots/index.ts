@@ -1,6 +1,7 @@
 import { allowed, traffic } from './lanes.ts'
 export { allowed, oneWay } from './lanes.ts'
 import type { Bonuses, CellId, Event, Robot, Snapshot, Tile } from '../shared/contracts.ts'
+import { seenOccupied } from './sensing.ts'
 import { talk, peerBonuses, waitingForDock, type Decisions } from './comms.ts'
 
 // Robot autonomy: each robot picks its own job, drives the one-way lanes,
@@ -125,8 +126,9 @@ export function plan(s: Snapshot, hive: Bonuses): Event[] {
   // Tiles nobody else may enter this tick: every robot's current tile plus
   // tiles already promised this tick. Entering only free tiles rules out
   // collisions; one-way lanes rule out head-on swaps.
-  const occupied = new Set(robots.map(r => key(r.at)))
-  for (const r of robots) if (r.travelRemaining > 0) occupied.add(key(r.from))
+  // What the robots can see: their own bodies plus every ray hit. No robot
+  // reads another robot's position from the snapshot (see sensing.ts).
+  const occupied = seenOccupied(s)
   const stations = new Set([s.map.warehouse, ...s.map.docks, ...s.cells.map(c => c.at)].map(key))
   // Robots parked at their dock are never asked to move.
   const parked = new Set(robots
