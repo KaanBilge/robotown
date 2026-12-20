@@ -54,11 +54,29 @@ Every event is refused while the robot is travelling or in the middle of a trans
 | reserveDock | The robot has no job and no dock, the index exists and no robot holds that dock. |
 | charge | The robot stands on the dock it reserved. |
 | releaseDock | The robot stands on the dock it reserved with at least 60 battery. A robot that has not arrived may also release, when another robot with no job, no dock and less than 100 battery is already standing on that dock. |
+| say | Always, even while travelling or transferring. The factory stamps the sender's ID on the message and puts it in `snapshot.messages`. |
 
 A tile is occupied for the whole tick by any robot that starts the tick on it, and stays occupied until a robot leaving it has finished travelling. A follower can therefore enter only after the leader arrives at its next tile.
 
+### Messages, policy and schedules
+
+- **Messages.** Each tick the planner reads `snapshot.messages`, which holds what robots said on the previous tick. The factory then clears the list and refills it from this tick's `say` events, so the view sees the current tick's messages.
+- **Policy and multiplier.** `snapshot.policy` is `Rule-based` or `Learned` and `snapshot.multiplier` scales the Hive bonuses. A fresh sample has `Rule-based` and 1. `reset` can set both.
+- **Demand schedules.** `snapshot.schedule` is `{ rushAt, rushFor, cell }`: that cell consumes at double rate for `rushFor` seconds from `rushAt`. `schedules` in [contracts.ts](../src/shared/contracts.ts) has `standard` (F at 60 s for 45 s, the demo shift), `training` (D at 30 s for 60 s) and `evaluation` (B at 90 s for 45 s). `reset` installs one and defaults to `standard`. The Rush button still doubles the schedule's cell for 45 seconds.
+
 ### Headless runs
 
-`step(s, planner?)` advances one tick. `runShift(mode, { setup?, planner? })` from [the factory](../src/factory/index.ts) runs all 720 ticks on a fresh sample and returns `{ mode, shortage, units, deliveries, rejected }`. Use `setup` to edit the starting state for a fixture variant. Use `planner` to replace dispatch, for example with scripted events. The rush at second 60 always applies.
+`step(s, planner?)` advances one tick. `runShift(options)` from [run.ts](../src/factory/run.ts) runs all 720 ticks on a fresh sample and returns `{ mode, policy, multiplier, shortage, units, deliveries, rejected }`.
+
+| Option | Use |
+|---|---|
+| `mode` | Required. `hive` or `independent`. |
+| `policy`, `multiplier` | The Hive policy label and bonus multiplier for the shift. |
+| `schedule` | The demand surge. Train on `schedules.training` and report on `schedules.evaluation`. |
+| `setup(s)` | Edit the fresh state before the first tick, for example to vary starting stock. |
+| `each(s)` | Runs before every tick, for example to disconnect the Hive at a given second. |
+| `planner(s)` | Replace dispatch, for example with scripted events. |
+
+Shifts are deterministic, so one schedule gives one result per multiplier. Use `setup` to vary the start if training needs more than one sample per arm.
 
 Coordinates are integer [x,y] tiles from the top left. Station positions are service tiles on the lanes. Draw buildings beside those tiles. Move one cardinal tile when travelRemaining is zero and wait for it to expire before another move or service event. Robot IDs start at 1. Dock indices start at 0. Cell progress is the fraction of one cycle completed. Stock counts crates. A pallet holds four crates and capacity is eight per cell.

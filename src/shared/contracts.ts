@@ -1,6 +1,8 @@
 export const ids = ['A','B','C','D','E','F'] as const
 export type CellId = typeof ids[number]
 export type Mode = 'independent' | 'hive'
+// Which Hive policy produced the bonuses. Label it honestly in the UI.
+export type Policy = 'Rule-based' | 'Learned'
 export type Tile = readonly [number, number]
 export type Bonuses = Record<CellId, number>
 export interface Cell {
@@ -23,6 +25,17 @@ export interface Robot {
   dock: number | null
   travelRemaining: number
 }
+// A message one robot broadcasts to all others for one tick (owner: sude).
+// claim: "I'm taking this cell"   path: "my next tiles"
+// low: "battery low, need a dock" yield: "please move along" (tile = where)
+// seen: "this cell is running low" (shared peer-to-peer when the Hive is off)
+export type Message = { from: number } & (
+  | { kind: 'claim', cell: CellId }
+  | { kind: 'path', tiles: Tile[] }
+  | { kind: 'low', battery: number }
+  | { kind: 'yield', tile: Tile }
+  | { kind: 'seen', cell: CellId, stock: number }
+)
 export interface Snapshot {
   time: number
   mode: Mode
@@ -32,23 +45,51 @@ export interface Snapshot {
   robots: Robot[]
   requests: CellId[]
   metrics: { shortage: number, units: number, deliveries: number }
+  // Messages robots broadcast during the last tick. Factory clears and refills it each tick.
+  messages: Message[]
+  // Active Hive policy and its fleet-wide urgency multiplier (0, 1 or 2).
+  policy: Policy
+  multiplier: number
+  // The demand surge this shift runs. Reset installs it. Defaults to schedules.standard.
+  schedule: Schedule
 }
-export type Command = { type: 'reset', mode: Mode } | { type: 'rush' | 'disconnect' }
+// One demand surge per shift: `cell` consumes at double rate from `rushAt` for `rushFor` seconds.
+export interface Schedule { rushAt: number, rushFor: number, cell: CellId }
+// `standard` is the demo shift. Train on `training` and report results on `evaluation`,
+// so a learned policy is never scored on the surge it was tuned on.
+export const schedules = {
+  standard: { rushAt: 60, rushFor: 45, cell: 'F' },
+  training: { rushAt: 30, rushFor: 60, cell: 'D' },
+  evaluation: { rushAt: 90, rushFor: 45, cell: 'B' }
+} satisfies Record<string, Schedule>
+export type Command =
+  | { type: 'reset', mode: Mode, policy?: Policy, multiplier?: number, schedule?: Schedule }
+  | { type: 'rush' | 'disconnect' }
 export type Event = { robot: number } & (
   | { type: 'claim', cell: CellId }
   | { type: 'move', to: Tile }
   | { type: 'reserveDock', index: number }
   | { type: 'startPickup' | 'startDelivery' }
   | { type: 'pickup' | 'deliver' | 'charge' | 'releaseDock' }
+  | { type: 'say', message: Message }
 )
 // An event the factory refused, with the rule it broke. State is unchanged by it.
 export interface Rejection { event: Event, reason: string }
-// Totals of one finished shift. `rejected` counts refused events over the whole run.
-export interface Result { mode: Mode, shortage: number, units: number, deliveries: number, rejected: number }
+// Totals of one finished shift. `mode` is the mode it started in. `rejected` counts
+// refused events over the whole run.
+export interface Result {
+  mode: Mode
+  policy: Policy
+  multiplier: number
+  shortage: number
+  units: number
+  deliveries: number
+  rejected: number
+}
 export const tick = 0.25
 export const transferSeconds = 1
 export const pallet = 4
 export const duration = 180
 export function cycleSeconds(s: Snapshot, c: Cell) {
-  return c.id === 'F' && s.time < s.rushUntil ? c.cycle / 2 : c.cycle
+  return c.id === s.schedule.cell && s.time < s.rushUntil ? c.cycle / 2 : c.cycle
 }

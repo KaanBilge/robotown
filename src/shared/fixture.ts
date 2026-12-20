@@ -1,4 +1,4 @@
-import { ids, pallet, type Mode, type Snapshot, type Tile } from './contracts.ts'
+import { ids, pallet, schedules, type Mode, type Snapshot, type Tile } from './contracts.ts'
 
 // Cycle times are 1.5 times the original 5, 7, 9, 6, 8 and 10 s. Four robots then meet
 // roughly 70% of demand, where the Hive reduced shortage most in matched runs. At the
@@ -22,6 +22,7 @@ export function sample(mode: Mode = 'hive'): Snapshot {
       battery: 100, job: null, loaded: false,
       dock: null, travelRemaining: 0
     })),
-    requests: [...ids], metrics: { shortage: 0, units: 0, deliveries: 0 }
+    requests: [...ids], metrics: { shortage: 0, units: 0, deliveries: 0 },
+    messages: [], policy: 'Rule-based', multiplier: 1, schedule: { ...schedules.standard }
   }
 }

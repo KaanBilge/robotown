@@ -42,7 +42,8 @@ test('lane distances include the return loop and enough energy for a dock', () =
   robot.battery = budget - 1
   assert.ok(!plan(s, priorities(s)).some(e => e.type === 'claim'))
   robot.battery = budget
-  assert.deepEqual(plan(s, priorities(s)), [
+  // The planner also broadcasts its claim as a 'say' event (see comms.ts).
+  assert.deepEqual(plan(s, priorities(s)).filter(e => e.type !== 'say'), [
     { type: 'claim', robot: 1, cell: 'B' },
     { type: 'move', robot: 1, to: [1,4] }
   ])

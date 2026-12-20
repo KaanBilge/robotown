@@ -1,4 +1,4 @@
-import { cycleSeconds, duration, pallet, tick, transferSeconds, type Command, type Event, type Mode, type Rejection, type Result, type Snapshot } from '../shared/contracts.ts'
+import { cycleSeconds, duration, pallet, tick, transferSeconds, type Command, type Event, type Rejection, type Snapshot } from '../shared/contracts.ts'
 import { sample } from '../shared/fixture.ts'
 import { priorities, shortageDelta } from '../hive/index.ts'
 import { plan, leaveDockAt } from '../robots/index.ts'
@@ -8,7 +8,12 @@ export type Planner = (s: Snapshot) => Event[]
 const dispatch: Planner = s => plan(s, priorities(s))
 
 export function command(s: Snapshot, action: Command) {
-  if (action.type === 'reset') Object.assign(s, sample(action.mode))
+  if (action.type === 'reset') {
+    Object.assign(s, sample(action.mode))
+    if (action.policy) s.policy = action.policy
+    if (action.multiplier !== undefined) s.multiplier = action.multiplier
+    if (action.schedule) s.schedule = { ...action.schedule }
+  }
   if (action.type === 'disconnect') s.mode = 'independent'
   if (action.type === 'rush') s.rushUntil = s.time + 45
 }
@@ -24,6 +29,11 @@ function requests(s: Snapshot) {
 function perform(s: Snapshot, e: Event, occupied: Set<string>): string | null {
   const r = s.robots.find(r => r.id === e.robot)
   if (!r) return 'unknown robot'
+  // Talking never waits: a robot can broadcast while it travels or transfers a load.
+  if (e.type === 'say') {
+    s.messages.push({ ...e.message, from: r.id })
+    return null
+  }
   if (r.travelRemaining > 0) return 'still travelling'
   if (r.busy && (e.type !== r.busy || r.busyFor > 0)) return 'transfer in progress'
   const cell = s.cells.find(c => c.id === r.job)
@@ -124,8 +134,10 @@ export function apply(s: Snapshot, events: Event[]): Rejection[] {
 // Advances the shift by one tick. Pass a planner to replay scripted events.
 export function step(s: Snapshot, planner: Planner = dispatch): Rejection[] {
   if (s.time >= duration) return []
-  if (s.time === 60) command(s,{type:'rush'})
+  if (s.time === s.schedule.rushAt) s.rushUntil = s.time + s.schedule.rushFor
+  // The planner reads what robots said last tick, then this tick's messages replace them.
   const events = [...planner(s)]
+  s.messages = []
   for (const r of s.robots) {
     if (!r.travelRemaining) r.from = r.at
     if (!r.busy) continue
@@ -149,14 +161,4 @@ export function step(s: Snapshot, planner: Planner = dispatch): Rejection[] {
   requests(s)
   s.time += tick
   return rejected
-}
-
-// Runs a whole shift without a browser. `setup` edits the fresh state before the first
-// tick, for fixture variants. The scheduled rush at second 60 always applies.
-export function runShift(mode: Mode, options: { setup?: (s: Snapshot) => void, planner?: Planner } = {}): Result {
-  const s = sample(mode)
-  options.setup?.(s)
-  let rejected = 0
-  while (s.time < duration) rejected += step(s,options.planner).length
-  return { mode, ...s.metrics, rejected }
 }

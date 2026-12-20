@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { sample } from '../src/shared/fixture.ts'
-import { apply, runShift, step } from '../src/factory/index.ts'
+import { apply, command, step } from '../src/factory/index.ts'
+import { runShift } from '../src/factory/run.ts'
+import { cycleSeconds, schedules } from '../src/shared/contracts.ts'
 
 // Feeds one scripted event per tick to a single robot, waiting out travel and transfers.
 function script(robot, events) {
@@ -160,19 +162,63 @@ test('a robot may leave its dock at 60, or hand it to a robot already waiting th
 })
 
 test('a headless shift runs all 720 ticks and repeats exactly', () => {
-  const idle = { planner: () => [] }
-  const first = runShift('independent',idle)
-  assert.deepEqual(first,runShift('independent',idle))
+  const idle = { mode: 'independent', planner: () => [] }
+  const totals = { mode: 'independent', policy: 'Rule-based', multiplier: 1, deliveries: 0, rejected: 0 }
+  const first = runShift(idle)
+  assert.deepEqual(first,runShift(idle))
   // Unsupplied cells finish their 24 starting crates, then stop at 30, 42, 54, 36, 48 and 60 s.
-  assert.deepEqual(first,{ mode: 'independent', shortage: 810, units: 24, deliveries: 0, rejected: 0 })
+  assert.deepEqual(first,{ ...totals, shortage: 810, units: 24 })
 
-  const starved = runShift('independent',{ ...idle, setup: s => { s.cells[5].stock = 0 } })
-  assert.deepEqual(starved,{ mode: 'independent', shortage: 870, units: 20, deliveries: 0, rejected: 0 })
+  const starved = runShift({ ...idle, setup: s => { s.cells[5].stock = 0 } })
+  assert.deepEqual(starved,{ ...totals, shortage: 870, units: 20 })
 
   for (const mode of ['independent','hive']) {
-    const result = runShift(mode)
-    assert.deepEqual(result,runShift(mode))
+    const result = runShift({ mode })
+    assert.deepEqual(result,runShift({ mode }))
+    assert.equal(result.rejected,0)
     assert.ok(result.deliveries > 0)
     assert.ok(result.shortage < first.shortage)
   }
+})
+
+test('a demand schedule moves the rush to another cell and time', () => {
+  const idle = () => []
+  const s = sample()
+  command(s,{ type: 'reset', mode: 'hive', schedule: schedules.evaluation })
+  assert.deepEqual(s.schedule,schedules.evaluation)
+  while (s.time < 60.25) step(s,idle)
+  assert.equal(s.rushUntil,0)
+  while (s.time < 90.25) step(s,idle)
+  assert.equal(s.rushUntil,135)
+  const [a, b] = s.cells
+  assert.equal(cycleSeconds(s,b),b.cycle/2)
+  assert.equal(cycleSeconds(s,a),a.cycle)
+
+  // A reset without a schedule returns to the standard one.
+  command(s,{ type: 'reset', mode: 'hive' })
+  assert.deepEqual(s.schedule,schedules.standard)
+
+  // With full cells and no deliveries, only the surge changes when a cell runs dry.
+  const full = schedule => runShift({ mode: 'independent', planner: idle, schedule,
+    setup: s => { for (const c of s.cells) c.stock = 8 } })
+  const [standard, training, evaluation] = [schedules.standard, schedules.training, schedules.evaluation].map(full)
+  assert.deepEqual([standard.shortage, training.shortage, evaluation.shortage],[570,561,540])
+  assert.deepEqual(full(schedules.training),training)
+})
+
+test('say events reach every listener for one tick, even from a moving robot', () => {
+  const s = sample()
+  s.robots[1].travelRemaining = 0.5
+  const low = { type: 'say', robot: 2, message: { from: 9, kind: 'low', battery: 10 } }
+  assert.deepEqual(apply(s,[low]),[])
+  // The factory stamps the real sender, whatever the message claims.
+  assert.deepEqual(s.messages,[{ from: 2, kind: 'low', battery: 10 }])
+  assert.deepEqual(apply(s,[{ ...low, robot: 9 }]).map(r => r.reason),['unknown robot'])
+
+  // A planner hears last tick's messages, and they are gone the tick after.
+  const heard = []
+  const listen = s => { heard.push(s.messages.length); return [] }
+  step(s,listen)
+  step(s,listen)
+  assert.deepEqual(heard,[1,0])
 })
