@@ -33,7 +33,7 @@ test('every lane tile is reachable without driving through a spur', () => {
   const { map } = warehouse()
   const lanes = new Set(map.lanes.map(key))
   assert.equal(lanes.size, map.lanes.length)
-  const spurs = [...map.racks.map(r => r.padService), map.pile.service, map.ship.service, ...map.ports, ...map.parking]
+  const spurs = [...map.racks.map(r => r.padService), map.pile.service, ...map.ship.services, ...map.ports, ...map.parking]
   const isSpur = new Set(spurs.map(key))
   assert.equal(isSpur.size, spurs.length)
   const start = map.lanes.find(t => !isSpur.has(key(t)))
@@ -56,9 +56,9 @@ test('PADs, racks and zones sit beside the lanes, never on them', () => {
     for (let y = r.rows[0]; y <= r.rows[1]; y++) solid.push([r.columns[0], y], [r.columns[1], y], [r.rail, y])
   }
   const footprint = ({ at, size }) => Array.from({ length: size[0] * size[1] }, (_, i) => [at[0] + i % size[0], at[1] + Math.floor(i / size[0])])
-  for (const zone of [map.pile, map.ship]) {
-    const tiles = footprint(zone.area)
-    assert.ok(near(zone.service).some(t => tiles.map(key).includes(key(t))))
+  for (const [services, area] of [[[map.pile.service], map.pile.area], [map.ship.services, map.ship.area]]) {
+    const tiles = footprint(area)
+    for (const s of services) assert.ok(near(s).some(t => tiles.map(key).includes(key(t))))
     solid.push(...tiles)
   }
   solid.push(...footprint(map.delivery.area))

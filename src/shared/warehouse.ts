@@ -22,8 +22,11 @@ export const loadedFactor = 0.75
 export const railSpeed = 2
 export const liftSpeed = 1
 
-/** Battery units. A floor robot spends 1 per tile, 2 when carrying. */
-export const battery = { full: 100, goCharge: 20, leaveCharge: 90, chargePerSecond: 10 } as const
+/**
+ * Battery units. Costs per tile are set so that any job started at goCharge can
+ * still be finished with enough left to reach a port.
+ */
+export const battery = { full: 100, goCharge: 20, leaveCharge: 90, chargePerSecond: 10, perTile: 0.2, perLoadedTile: 0.4 } as const
 
 // ---------------------------------------------------------------- layout
 
@@ -70,8 +73,11 @@ export interface WarehouseMap {
   ports: Tile[]
   /** Bays for robots without a job, one each, so they never block a lane. */
   parking: Tile[]
-  /** Pack / ship: outbound boxes leave here. */
-  ship: Zone
+  /**
+   * Pack / ship: outbound boxes leave here. It has several conveyors, each with
+   * its own service tile, because one spot cannot keep up with four racks.
+   */
+  ship: Pick<Zone, 'area'> & { services: Tile[] }
 }
 
 // ---------------------------------------------------------------- boxes

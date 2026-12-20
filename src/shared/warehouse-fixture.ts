@@ -10,14 +10,14 @@ export function warehouseMap(): WarehouseMap {
     return { id, columns: [x + 1, x + 2], rows: [1, 13], levels: 4, rail: x + 3, pad: [x + 3, 14], padService: [x + 3, 15] }
   })
   const pile = { service: [6, 19] as Tile, area: { at: [5, 20] as Tile, size: [3, 2] as Tile } }
-  const ship = { service: [15, 19] as Tile, area: { at: [14, 20] as Tile, size: [3, 2] as Tile } }
+  const ship = { services: [[14, 19], [15, 19], [16, 19]] as Tile[], area: { at: [14, 20] as Tile, size: [3, 2] as Tile } }
   const ports: Tile[] = [[9, 19], [10, 19], [11, 19], [12, 19]]
   const parking: Tile[] = [1, 2, 3, 5, 6, 7, 9, 10, 11, 13].map(x => [x, 17])
   const lanes: Tile[] = []
   for (let y = 0; y <= 18; y++)
     for (let x = 0; x < width; x++)
       if (y === 0 || y === 16 || y === 18 || aisles.includes(x)) lanes.push([x, y])
-  lanes.push(...layout.map(r => r.padService), pile.service, ship.service, ...ports, ...parking)
+  lanes.push(...layout.map(r => r.padService), pile.service, ...ship.services, ...ports, ...parking)
   return {
     width, height, lanes, racks: layout,
     delivery: { area: { at: [0, 19], size: [4, 3] } },
