@@ -35,6 +35,7 @@ export class Replay {
   private astray = new Map<number, number>()
   private busySince = new Map<number | RackId, number>()
   private litter = new Set<string>()
+  private emptied = -Infinity
 
   private box(id: number) { return this.s.boxes.find(b => b.id === id)! }
   private rack(id: RackId) { return this.s.map.racks.find(r => r.id === id)! }
@@ -59,6 +60,13 @@ export class Replay {
 
   private supply() {
     const s = this.s
+    // Big trucks come one at a time: the next one is held back while the last is still unloading
+    // or the pile is already big, so the floor stays full but never overflows.
+    const onTruck = s.boxes.some(b => b.place.at === 'truck')
+    if (onTruck) this.emptied = s.time
+    const pile = s.boxes.filter(b => b.place.at === 'pile').length
+    if (s.trucks.length && s.trucks[0].at - s.time <= 5 && (onTruck || s.time - this.emptied < 6 || pile >= 45))
+      s.trucks[0].at = s.time + 10
     if (s.trucks.length && s.trucks[0].at <= s.time) {
       for (const kind of s.trucks.shift()!.boxes) s.boxes.push({ id: this.nextBox++, kind, place: { at: 'truck' } })
       this.unload = s.time + 1
@@ -75,7 +83,7 @@ export class Replay {
       s.metrics.received++
       this.unload = s.time + 2 * transferSeconds
     }
-    if (s.time && s.time % 10 === 0) s.orders.push({ id: s.orders.length + 1, kind: kinds[(s.time / 10 * 3) % 4], created: s.time, box: null, status: 'open', shipped: null })
+    if (s.time && s.time % 8 === 0) s.orders.push({ id: s.orders.length + 1, kind: kinds[(s.time / 8 * 3) % 4], created: s.time, box: null, status: 'open', shipped: null })
   }
 
   // ------------------------------------------------------------- drops and recovery
@@ -249,7 +257,8 @@ export class Replay {
         robot.job = { type: 'outbound', order: order.id, rack: l.rack }
       }
     }
-    for (const b of s.boxes.filter(b => b.place.at === 'pile')) {
+    // Newest pile boxes first: they sit on top of the stacks, so the crane never digs one out from underneath.
+    for (const b of s.boxes.filter(b => b.place.at === 'pile').reverse()) {
       if (s.floor.some(r => r.job?.type === 'inbound' && r.job.box === b.id)) continue
       if (this.sensors && this.sensors.on(b.id)?.type !== 'pile') continue
       const count = (id: RackId) => s.floor.filter(r => r.job?.type === 'inbound' && r.job.rack === id).length

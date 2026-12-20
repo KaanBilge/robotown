@@ -31,19 +31,19 @@ export function allSlots(map: WarehouseMap): Slot[] {
   })))
 }
 
-/** A fresh start of shift: racks about 40% full, a small pile, open orders and a truck due. */
+/** A fresh start of shift: racks about 70% full, a small pile, open orders and a truck due. */
 export function warehouse(): WarehouseSnapshot {
   const map = warehouseMap()
   const boxes: Box[] = []
   const add = (kind: Kind, place: Box['place']) => boxes.push({ id: boxes.length + 1, kind, place })
   allSlots(map).forEach((slot, i) => {
-    if ((i * 7 + slot.row * 3) % 5 < 2) add(kinds[(i + slot.row) % 4], { at: 'slot', slot })
+    if ((i * 7 + slot.row * 3) % 10 < 7) add(kinds[(i + slot.row) % 4], { at: 'slot', slot })
   })
   for (let i = 0; i < 12; i++) add(kinds[i % 4], { at: 'pile' })
   const load = (n: number, offset: number) => Array.from({ length: n }, (_, i) => kinds[(i + offset) % 4])
   return {
     time: 0, map, boxes,
-    orders: Array.from({ length: 6 }, (_, i) => ({
+    orders: Array.from({ length: 12 }, (_, i) => ({
       id: i + 1, kind: kinds[(i * 3) % 4], created: 0, box: null, status: 'open' as const, shipped: null
     })),
     floor: map.parking.map((at, i) => ({
@@ -57,8 +57,9 @@ export function warehouse(): WarehouseSnapshot {
         task: null, carrying: null, busy: null, busyFor: 0, battery: 100
       }
     }),
-    trucks: [20, 90, 160, 230].map((at, i) => ({ at, boxes: load(12, i) })),
-    metrics: { received: 0, stored: 0, shipped: 0, leadTime: 0, backlog: 6, charging: 0, dropped: 0, recovered: 0, returned: 0 }
+    // Big truckloads of 40 boxes, due every 45 s; the replay holds one back while the pile is big.
+    trucks: Array.from({ length: 24 }, (_, i) => ({ at: 10 + i * 45, boxes: load(40, i) })),
+    metrics: { received: 0, stored: 0, shipped: 0, leadTime: 0, backlog: 12, charging: 0, dropped: 0, recovered: 0, returned: 0 }
   }
 }
 

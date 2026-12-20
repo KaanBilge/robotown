@@ -546,7 +546,7 @@ export class Motion implements Sensors {
 
   private park(s: WarehouseSnapshot, now: number) {
     const here = s.boxes.some(b => b.place.at === 'truck')
-    this.bed!.setEnabled(here)
+    if (this.bed!.isEnabled() !== here) this.bed!.setEnabled(here)
     if (here) { this.truck = 0; this.leftAt = now; return }
     const gone = now - this.leftAt, due = s.trucks.length ? s.trucks[0].at - now : Infinity
     if (gone < 4) this.truck = -7 * ease(gone, 1.2, 4)

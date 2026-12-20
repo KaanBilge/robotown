@@ -1,6 +1,6 @@
 // Standalone preview of the 3D scene driven by the real factory step. Not part of the app entry.
 import { sample } from '../../shared/fixture.ts'
-import { duration, tick } from '../../shared/contracts.ts'
+import { duration, shiftLabel, shifts, tick } from '../../shared/contracts.ts'
 import { command, step } from '../../factory/index.ts'
 import { createScene, type Selection } from './index.ts'
 
@@ -14,7 +14,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach(b => b.oncl
   speed = Number(b.dataset.speed)
   document.querySelectorAll('[data-speed]').forEach(o => o.classList.toggle('on', o === b))
 })
-for (const mode of ['hive', 'independent'] as const) $(mode).onclick = () => { command(state, { type: 'reset', mode }); elapsed = 0 }
+for (const shift of ['hive', 'learned', 'independent'] as const) $(shift).onclick = () => { command(state, { type: 'reset', ...shifts[shift] }); elapsed = 0 }
 $('rush').onclick = () => command(state, { type: 'rush' })
 $('disconnect').onclick = () => command(state, { type: 'disconnect' })
 $('in').onclick = () => scene.zoom(0.25)
@@ -29,7 +29,7 @@ function frame(now: number) {
   last = now
   scene.update(state, selected, elapsed)
   const m = state.metrics
-  $('hud').textContent = `${state.mode} · ${state.time.toFixed(0)}s · ${m.deliveries} loads · ${m.units} units · ${m.shortage} shortage s` +
+  $('hud').textContent = `${shiftLabel(state)} · ${state.time.toFixed(0)}s · ${m.deliveries} loads · ${m.units} units · ${m.shortage} shortage s` +
     (selected !== null ? ` · selected ${typeof selected === 'number' ? 'R' + selected : selected}` : '')
   requestAnimationFrame(frame)
 }
