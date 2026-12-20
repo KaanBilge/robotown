@@ -20,7 +20,8 @@ function refresh() {
 refresh()
 setInterval(() => {
   if (running) {
-    step(state)
+    for (const { event, reason } of step(state))
+      console.warn(`t=${state.time} rejected ${event.type} from robot ${event.robot}: ${reason}`)
     refresh()
   }
 }, tick * 1000 / 4)

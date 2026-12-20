@@ -37,6 +37,10 @@ export type Event = { robot: number } & (
   | { type: 'reserveDock', index: number }
   | { type: 'pickup' | 'deliver' | 'charge' | 'releaseDock' }
 )
+// An event the factory refused, with the rule it broke. State is unchanged by it.
+export interface Rejection { event: Event, reason: string }
+// Totals of one finished shift. `rejected` counts refused events over the whole run.
+export interface Result { mode: Mode, shortage: number, units: number, rejected: number }
 export const tick = 0.25
 export const pallet = 4
 export const duration = 180

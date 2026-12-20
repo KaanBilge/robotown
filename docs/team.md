@@ -35,7 +35,27 @@ If charging is unfinished, use the same generous battery budget for both demo ru
 
 1. The browser sends reset, rush or disconnect through `command`. Play/pause belongs to the browser. Reset creates a clean shift. Manual disruptions belong in a separate demo run.
 2. Each `step` starts a scheduled rush at second 60, calls `priorities(s)` for per-cell bonuses in seconds, then calls `plan(s, bonuses)` for ordered events. The robots module owns all route and reservation decisions. The starter planner emits claims only.
-3. Person 1 applies events, counts empty cells, advances production, updates travel timers and requests, then advances time by 0.25 seconds. The starter reducer trusts the planner for physical legality. A request is keyed by cell ID and stays suppressed while a robot has that job.
-4. The view receives the updated state through the render function returned by `mount(send)`. Save completed results before reset. Use the same step function without browser timers for headless runs.
+3. Person 1 applies events, counts empty cells, advances production, updates travel timers and requests, then advances time by 0.25 seconds. A request is keyed by cell ID and stays suppressed while a robot has that job.
+4. The view receives the updated state through the render function returned by `mount(send)`. Save completed results before reset.
+
+### Event rules
+
+The factory checks every event and applies them in the order given. An illegal event changes nothing. `apply` and `step` return each one as `{ event, reason }`, and the browser logs them to the console. Retry on a later tick.
+
+| Event | Accepted when |
+|---|---|
+| claim | The robot has no job and the cell's request is open. |
+| move | Travel has expired, the target is a cardinally adjacent lane tile with no robot on it, and the battery covers the cost of 1 empty or 2 loaded. |
+| pickup | Travel has expired and the robot has a job, is unloaded and stands on the warehouse tile. |
+| deliver | Travel has expired and the robot is loaded, stands on its job's cell tile and the cell holds at most four crates. |
+| reserveDock | The index exists, no robot holds that dock and this robot holds none. |
+| charge | Travel has expired and the robot stands on the dock it reserved. |
+| releaseDock | The robot holds a dock. |
+
+A tile counts as occupied from the tick a robot starts moving onto it, and free from the tick its robot starts moving off. Two robots can never swap. A follower can enter a tile in the same tick only if the leader's move comes earlier in the event list.
+
+### Headless runs
+
+`step(s, planner?)` advances one tick. `runShift(mode, { setup?, planner? })` from [the factory](../src/factory/index.ts) runs all 720 ticks on a fresh sample and returns `{ mode, shortage, units, rejected }`. Use `setup` to edit the starting state for a fixture variant. Use `planner` to replace dispatch, for example with scripted events. The rush at second 60 always applies.
 
 Coordinates are integer [x,y] tiles from the top left. Station positions are service tiles on the lanes. Draw buildings beside those tiles. Move one cardinal tile when travelRemaining is zero and wait for it to expire before another move or service event. Robot IDs start at 1. Dock indices start at 0. Cell progress is the fraction of one cycle completed. Stock counts crates. A pallet holds four crates and capacity is eight per cell.
