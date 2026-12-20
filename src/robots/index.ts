@@ -1,3 +1,5 @@
+import { allowed, traffic } from './lanes.ts'
+export { allowed, oneWay } from './lanes.ts'
 import type { Bonuses, CellId, Event, Robot, Snapshot, Tile } from '../shared/contracts.ts'
 
 // Robot autonomy: each robot picks its own job, drives the one-way lanes,
@@ -15,30 +17,6 @@ export const margin = 15
 export const leaveDockAt = 60
 // Extra tiles a robot will drive to get around another robot instead of waiting.
 export const detourSlack = 4
-
-// One-way traffic. Two-way single-tile aisles let robots meet head-on and
-// jam, so every aisle segment between junctions has one direction. Robots
-// leave the warehouse along the north wall, go down a side wall, come back
-// along the middle row or the south wall (past the docks) and return up the
-// centre aisle. Chosen by simulating every orientation of the sample map and
-// keeping the one with the most completed units that keeps batteries safe.
-// Segments are named by row (y) or column (x) and which half they lie in;
-// +1 means towards larger x or y. Segments not listed stay two-way.
-export const oneWay: Record<string, 1 | -1> = {
-  y0L: -1, y0R: 1, y4L: -1, y4R: -1, y8L: 1, y8R: -1,
-  x0T: 1, x0B: 1, x6T: -1, x6B: -1, x12T: 1, x12B: 1,
-}
-const midX = 6, midY = 4
-
-export function allowed(from: Tile, to: Tile) {
-  const horizontal = from[1] === to[1]
-  const segment = horizontal
-    ? `y${from[1]}${Math.min(from[0], to[0]) < midX ? 'L' : 'R'}`
-    : `x${from[0]}${Math.min(from[1], to[1]) < midY ? 'T' : 'B'}`
-  const direction = oneWay[segment]
-  const sign = horizontal ? Math.sign(to[0] - from[0]) : Math.sign(to[1] - from[1])
-  return direction === undefined || direction === sign
-}
 
 type Lanes = Set<string>
 const laneCache = new WeakMap<Tile[], Lanes>()
@@ -61,6 +39,7 @@ function exits(lanes: Lanes, t: Tile): Tile[] {
 // Returns the tiles after `from`, ending at `to`, or null when unreachable.
 export function route(s: Snapshot, from: Tile, to: Tile, blocked: Set<string> = new Set()): Tile[] | null {
   if (same(from, to)) return []
+  if (!blocked.size) return traffic(s.map).route(from,to) ?? null
   const lanes = lanesOf(s)
   const goal = key(to)
   const prev = new Map<string, Tile | null>([[key(from), null]])
@@ -121,6 +100,7 @@ const rank = (r: Robot) => (r.dock !== null ? 0 : r.loaded ? 1 : r.job ? 2 : 3) 
 
 export function plan(s: Snapshot, bonus: Bonuses): Event[] {
   const open = new Set(s.requests)
+  for (const r of s.robots) if (r.job) open.delete(r.job)
   const events: Event[] = []
   // Working copies, so dock hand-overs below are seen by the rest of the plan.
   const robots: Robot[] = s.robots.map(r => ({ ...r }))
@@ -129,8 +109,8 @@ export function plan(s: Snapshot, bonus: Bonuses): Event[] {
   // the newcomer would wait behind a robot that can never leave the dock.
   s.map.docks.forEach((d, index) => {
     const holder = robots.find(r => r.dock === index)
-    const sitter = robots.find(r => r.dock === null && r.battery < 100 && same(r.at, d))
-    if (!holder || !sitter || same(holder.at, d)) return
+    const sitter = robots.find(r => !r.job && !r.travelRemaining && r.dock === null && r.battery < 100 && same(r.at,d))
+    if (!holder || holder.travelRemaining || !sitter || same(holder.at, d)) return
     events.push({ type: 'releaseDock', robot: holder.id })
     events.push({ type: 'reserveDock', robot: sitter.id, index })
     holder.dock = null
@@ -142,6 +122,7 @@ export function plan(s: Snapshot, bonus: Bonuses): Event[] {
   // tiles already promised this tick. Entering only free tiles rules out
   // collisions; one-way lanes rule out head-on swaps.
   const occupied = new Set(robots.map(r => key(r.at)))
+  for (const r of robots) if (r.travelRemaining > 0) occupied.add(key(r.from))
   const stations = new Set([s.map.warehouse, ...s.map.docks, ...s.cells.map(c => c.at)].map(key))
   // Robots parked at their dock are never asked to move.
   const parked = new Set(robots
@@ -173,7 +154,6 @@ export function plan(s: Snapshot, bonus: Bonuses): Event[] {
       : nearestDock(s, next)
     if (r.battery - (r.loaded ? 2 : 1) < dock) return false
     events.push({ type: 'move', robot: r.id, to: next })
-    occupied.delete(key(r.at))
     occupied.add(key(next))
     return true
   }
@@ -210,16 +190,16 @@ export function plan(s: Snapshot, bonus: Bonuses): Event[] {
   // for them once it has enough battery to work again.
   const order = [...robots].sort((a, b) => rank(a) - rank(b))
   for (const r of order) {
-    if (r.travelRemaining > 1e-9) continue // still driving to its tile
+    if (r.travelRemaining > 1e-9 || r.busy) continue
     const atDock = r.dock !== null && same(r.at, s.map.docks[r.dock])
     const cell = r.job ? s.cells.find(c => c.id === r.job)! : null
 
-    // Service at the current tile comes first; each takes one tick.
+    // The factory completes the handoff once the fork transfer has finished.
     if (cell && !r.loaded && same(r.at, s.map.warehouse)) {
-      events.push({ type: 'pickup', robot: r.id }); continue
+      events.push({ type: 'startPickup', robot: r.id }); continue
     }
     if (cell && r.loaded && same(r.at, cell.at)) {
-      events.push({ type: 'deliver', robot: r.id }); continue
+      events.push({ type: 'startDelivery', robot: r.id }); continue
     }
 
     // Charging, or heading to a reserved dock.
@@ -277,7 +257,7 @@ export function plan(s: Snapshot, bonus: Bonuses): Event[] {
   // Robots asked to make room move along, front of the queue first.
   for (let round = 0; round < robots.length; round++) {
     const acted = new Set(events.map(e => e.robot))
-    const asked = order.filter(r => !acted.has(r.id) && r.travelRemaining <= 1e-9 &&
+    const asked = order.filter(r => !r.busy && !acted.has(r.id) && r.travelRemaining <= 1e-9 &&
       pushed.has(key(r.at)) && !parked.has(key(r.at)))
     if (!asked.length) break
     for (const r of asked) moveAlong(r)

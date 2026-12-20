@@ -14,6 +14,9 @@ export interface Cell {
 export interface Robot {
   id: number
   at: Tile
+  from: Tile
+  busy: 'pickup' | 'deliver' | null
+  busyFor: number
   battery: number
   job: CellId | null
   loaded: boolean
@@ -28,16 +31,18 @@ export interface Snapshot {
   cells: Cell[]
   robots: Robot[]
   requests: CellId[]
-  metrics: { shortage: number, units: number }
+  metrics: { shortage: number, units: number, deliveries: number }
 }
 export type Command = { type: 'reset', mode: Mode } | { type: 'rush' | 'disconnect' }
 export type Event = { robot: number } & (
   | { type: 'claim', cell: CellId }
   | { type: 'move', to: Tile }
   | { type: 'reserveDock', index: number }
+  | { type: 'startPickup' | 'startDelivery' }
   | { type: 'pickup' | 'deliver' | 'charge' | 'releaseDock' }
 )
 export const tick = 0.25
+export const transferSeconds = 1
 export const pallet = 4
 export const duration = 180
 export function cycleSeconds(s: Snapshot, c: Cell) {
