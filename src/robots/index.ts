@@ -203,7 +203,9 @@ export function plan(s: Snapshot, bonus: Bonuses): Event[] {
       events.push({ type: 'startDelivery', robot: r.id }); continue
     }
 
-    // Charging, or heading to a reserved dock.
+    // Charging, or heading to a reserved dock. A robot that just made room
+    // for a waiting robot must not take a dock again this tick.
+    let left = false
     if (r.dock !== null) {
       if (!atDock) { moveToward(r, s.map.docks[r.dock]); continue }
       const ready = !r.job && r.battery >= leaveDockAt
@@ -212,6 +214,7 @@ export function plan(s: Snapshot, bonus: Bonuses): Event[] {
       events.push({ type: 'releaseDock', robot: r.id })
       takenDocks.delete(r.dock)
       parked.delete(key(r.at))
+      left = true
     }
 
     // Carrying out a job.
@@ -228,7 +231,7 @@ export function plan(s: Snapshot, bonus: Bonuses): Event[] {
 
     // No safe job: recharge at the closest free dock it can reach. If none,
     // wait for one to free up rather than burn battery driving around.
-    if (r.battery < 100) {
+    if (r.battery < 100 && !left) {
       const dock = s.map.docks
         .map((d, index) => ({ index, distance: lanesDistance(s, r.at, d) }))
         .filter(d => !takenDocks.has(d.index) && d.distance <= r.battery)

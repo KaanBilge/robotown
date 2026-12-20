@@ -116,7 +116,7 @@ for (const mode of ['hive', 'independent']) {
         if (prev.loaded && !r.loaded && recharged.has(r.id)) resumed.add(r.id)
       }
     }
-    assert.equal(resumed.size, 4)
+    assert.equal(resumed.size, s.robots.length)
     assert.deepEqual(s, replay)
   })
 }
