@@ -1,5 +1,6 @@
 // Standalone preview of the warehouse scene, moved by the preview driver. Not part of the app entry.
 import { type WarehouseSnapshot } from '../../shared/warehouse.ts'
+import { createHivePanel } from './hive-panel.ts'
 import { createHud } from './hud.ts'
 import { play, Replay } from './replay.ts'
 import { createWarehouse, type WarehouseSelection } from './warehouse.ts'
@@ -9,6 +10,8 @@ let running = true, speed = 1, elapsed = 0, last = performance.now(), selected: 
 const $ = (id: string) => document.getElementById(id)!
 const scene = createWarehouse($('floor') as HTMLCanvasElement, value => { selected = value })
 const hud = createHud($('metrics'))
+const hive = createHivePanel($('hive'))
+let hiveAt = -1
 
 $('play').onclick = () => {
   running = !running
@@ -25,6 +28,11 @@ $('metrics-toggle').onclick = () => {
   const open = $('metrics').toggleAttribute('hidden') === false
   $('metrics-toggle').classList.toggle('on', open)
   $('metrics-toggle').setAttribute('aria-expanded', String(open))
+}
+$('hive-toggle').onclick = () => {
+  const open = $('hive').toggleAttribute('hidden') === false
+  $('hive-toggle').classList.toggle('on', open)
+  $('hive-toggle').setAttribute('aria-expanded', String(open))
 }
 $('in').onclick = () => scene.zoom(0.25)
 $('out').onclick = () => scene.zoom(-0.25)
@@ -59,6 +67,8 @@ function show() {
   scene.update(sim.s, selected, elapsed)
   const { metrics: m, time } = sim.s
   hud.show(sim.s)
+  // The Hive panel redraws a few times a second, which is plenty to read and keeps frames smooth.
+  if (Math.abs(sim.s.time - hiveAt) >= 0.25) { hive.show(sim.s); hiveAt = sim.s.time }
   $('hud').textContent = `${time.toFixed(0)} s · received ${m.received} · stored ${m.stored}\n${describe(sim.s, selected)}`
 }
 function frame(now: number) {

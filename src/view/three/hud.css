@@ -21,3 +21,16 @@
 @media (min-width:721px) and (min-height:561px) {
   body:has(#metrics:not([hidden])) canvas { width:calc(100vw - 268px) }
 }
+#hive { position:fixed; top:60px; left:12px; width:300px; max-height:calc(100vh - 150px); overflow:auto; padding:10px 12px; border-radius:8px; background:#182126f0; color:#eff4f4; font:12px/1.4 system-ui }
+#hive[hidden] { display:none }
+#hive h2 { margin:0 0 2px; font-size:15px } #hive h2 em { font-style:normal; font-size:11px; color:#13191d; background:#ffd155; border-radius:3px; padding:1px 5px; margin-left:4px }
+#hive p { margin:6px 0 3px } #hive .sub { color:#b3c0c6 } #hive .policy b { color:#ffd155 }
+#hive .bar { display:grid; grid-template-columns:16px 1fr 22px 58px; gap:6px; align-items:center; margin:3px 0 }
+#hive .bar span { height:10px; background:#2b363c; border-radius:3px; overflow:hidden } #hive .bar span i { display:block; height:100%; background:#ffd155; transition:width .3s }
+#hive .bar em { font-style:normal; text-align:right } #hive .bar small { color:#b3c0c6 }
+#hive ul, #hive ol { list-style:none; margin:0; padding:0 }
+#hive .jobs li { display:grid; grid-template-columns:30px 1fr 34px; gap:4px; padding:1px 0 }
+#hive .jobs li i { font-style:normal; color:#b3c0c6; text-align:right } #hive .jobs .free span { color:#7d8b91 }
+#hive .jobs .inbound b { color:#ff7a6b } #hive .jobs .outbound b { color:#6fb6ff } #hive .jobs .charge b { color:#5bd68a }
+#hive .feed li { font:11px/1.45 ui-monospace, monospace; color:#d6dfe2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+@media (max-width:720px), (max-height:560px) { #hive { width:auto; right:12px; max-height:40vh } }

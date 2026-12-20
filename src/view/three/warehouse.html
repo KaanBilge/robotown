@@ -21,8 +21,10 @@
     <button data-speed="1" class="on">1×</button><button data-speed="4">4×</button><button data-speed="8">8×</button>
     <button id="reset">Reset</button>
     <button id="out" aria-label="Zoom out">−</button><button id="in" aria-label="Zoom in">+</button><button id="home">View</button>
+    <button id="hive-toggle" class="on" aria-controls="hive" aria-expanded="true">Hive</button>
     <button id="metrics-toggle" class="on" aria-controls="metrics" aria-expanded="true">Metrics</button>
   </nav>
+  <aside id="hive" aria-label="Live Hive panel"></aside>
   <aside id="metrics" aria-label="Live metrics"></aside>
   <output id="hud"></output>
   <script type="module" src="./warehouse-demo.ts"></script>
