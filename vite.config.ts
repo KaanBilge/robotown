@@ -3,7 +3,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   build: {
     rollupOptions: {
-      input: ['index.html', 'src/view/three/demo.html'],
+      input: ['index.html', 'src/view/three/demo.html', 'src/view/three/warehouse.html'],
       output: {
         manualChunks(id) {
           if (id.includes('node_modules/cannon-es')) return 'cannon'

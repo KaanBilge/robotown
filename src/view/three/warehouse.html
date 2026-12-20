@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>RoboTown · Warehouse preview</title>
+  <style>
+    html, body { margin:0; height:100%; background:#13191d; color:#eff4f4; font:14px system-ui; overflow:hidden }
+    canvas { display:block; width:100vw; height:100vh }
+    nav { position:fixed; top:12px; left:12px; display:flex; gap:6px; flex-wrap:wrap; align-items:center }
+    button { padding:8px 12px; border:0; border-radius:5px; font:600 14px system-ui; cursor:pointer; background:#2b363c; color:#eff4f4 }
+    button.on { background:#ffd155; color:#13191d }
+    output { position:fixed; left:12px; bottom:12px; font:13px ui-monospace, monospace; line-height:1.5; white-space:pre-line; background:#13191de0; padding:8px 12px; border-radius:5px }
+  </style>
+</head>
+<body>
+  <canvas id="floor" aria-label="3D warehouse with four racks, ten red floor robots and four blue rack robots"></canvas>
+  <nav>
+    <button id="play" class="on">Pause</button>
+    <button data-speed="1" class="on">1×</button><button data-speed="4">4×</button><button data-speed="8">8×</button>
+    <button id="reset">Reset</button>
+    <button id="out" aria-label="Zoom out">−</button><button id="in" aria-label="Zoom in">+</button><button id="home">View</button>
+  </nav>
+  <output id="hud"></output>
+  <script type="module" src="./warehouse-demo.ts"></script>
+</body>
+</html>
