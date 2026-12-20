@@ -74,3 +74,36 @@ test('an inbound load uses the free slot without moving the partial pallet', () 
   assert.deepEqual(loads.map(l=>l.crates.length),[2,4])
   assert.ok(loads.every(l=>l.truck===null))
 })
+
+test('a pallet that sat still keeps carrying its crates when the robot drives off', () => {
+  const s = sample()
+  const load = new Load(s.cells[0],0,[4,.43,0],4,1)
+  // Park long enough for every body to fall asleep, then drive one tile.
+  for (let i=0;i<300;i++) load.advance([4,.43,0],1)
+  for (let i=1;i<=90;i++) load.advance([4-i/90,.43,0],1)
+  assert.ok(Math.abs(load.base.position.x-3)<.02)
+  for (const box of load.crates) {
+    assert.ok(Math.abs(box.position.x-3)<.03)
+    assert.ok(box.position.y>.43)
+  }
+})
+
+test('deliveries never sweep a pallet through the one already in the cell', () => {
+  for (const mode of ['hive','independent']) {
+    const s = sample(mode), cargo = new Pallets()
+    const [hx,hy,hz] = boxSize.map(v=>v/2)
+    let elapsed = 0
+    while (s.time < 120) {
+      elapsed += 4/60
+      while (elapsed >= .25) { step(s); elapsed -= .25 }
+      cargo.update(s,elapsed)
+      const boxes = cargo.loads.flatMap(l=>l.crates.map(c=>({l,p:c.position})))
+      for (const a of boxes) {
+        assert.ok(a.p.y > 0, `crate of ${a.l.cell} fell through the floor at ${s.time}`)
+        for (const b of boxes) if (a.l !== b.l && a.l.cell === b.l.cell)
+          assert.ok(Math.abs(a.p.x-b.p.x) >= 2*hx-.01 || Math.abs(a.p.y-b.p.y) >= 2*hy-.01 || Math.abs(a.p.z-b.p.z) >= 2*hz-.01,
+            `${mode}: pallets of cell ${a.l.cell} overlap at ${s.time}`)
+      }
+    }
+  }
+})
