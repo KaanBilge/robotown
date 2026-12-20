@@ -3,22 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>RoboTown · Dispatch lab</title>
+  <title>RoboTown · Factory floor</title>
+  <!-- Same page as src/view/three/demo.html, plus the completed-shifts line. Keep the two in step. -->
+  <style>
+    html, body { margin:0; height:100%; background:#13191d; color:#eff4f4; font:14px system-ui }
+    canvas { display:block; width:100vw; height:100vh }
+    nav { position:fixed; top:12px; left:12px; display:flex; gap:6px; flex-wrap:wrap; align-items:center }
+    button { padding:8px 12px; border:0; border-radius:5px; font-weight:600; cursor:pointer; background:#2b363c; color:#eff4f4 }
+    button.on { background:#ffd155; color:#13191d }
+    output { font:13px ui-monospace, monospace; background:#13191dcc; padding:8px 10px; border-radius:5px }
+    nav i { flex-basis:100%; height:0 }
+  </style>
 </head>
 <body>
-  <main>
-    <header><strong>ROBOTOWN</strong> / DISPATCH LAB</header>
-    <h1>Assembly floor</h1>
-    <nav>
-      <button id="hive">Reset · Hive</button>
-      <button id="independent">Reset · Independent</button>
-      <button id="play">Run 4×</button>
-      <button id="rush">Rush F</button>
-      <button id="disconnect">Disconnect Hive</button>
-    </nav>
-    <section id="view"></section>
-    <footer>Starter preview · Dispatch and consumption only. Robot travel and replenishment pending.</footer>
-  </main>
+  <canvas id="floor"></canvas>
+  <nav>
+    <button id="play" class="on">Pause</button>
+    <button data-speed="1">1×</button><button data-speed="4" class="on">4×</button><button data-speed="10">10×</button>
+    <button id="hive">Reset · Hive</button><button id="independent">Reset · Independent</button>
+    <button id="rush">Rush F</button><button id="disconnect">Disconnect Hive</button>
+    <button id="out">−</button><button id="in">+</button><button id="home">View</button>
+    <i></i><output id="hud"></output>
+    <i></i><output id="results"></output>
+  </nav>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
