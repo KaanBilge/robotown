@@ -88,6 +88,7 @@ export function step(s: Snapshot) {
   if (s.time === 60) command(s,{type:'rush'})
   const events = plan(s, priorities(s))
   for (const r of s.robots) {
+    if (!r.travelRemaining) r.from = r.at
     if (!r.busy) continue
     r.busyFor = Math.max(0,r.busyFor-tick)
     if (!r.busyFor) events.push({ type: r.busy, robot: r.id })

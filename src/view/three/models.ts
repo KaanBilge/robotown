@@ -130,7 +130,15 @@ export function warehouse(at: Tile) {
     mesh.castShadow = true
     group.add(mesh)
   }
-  // Gantry that drops pallets onto robot decks.
+  const head = gantry(group)
+  const sign = label('WAREHOUSE', '#ffd155', 0.8)
+  sign.position.set(0, 2.0, -1.45)
+  group.add(sign)
+  return { group, head }
+}
+
+// Shared by the pallet station and loose-crate preview.
+export function gantry(group: THREE.Group) {
   const steel = mat(0x8a979e, { metalness: 0.6, roughness: 0.35 })
   for (const x of [-0.55, 0.55]) {
     const post = box(0.07, 1.25, 0.07, steel)
@@ -146,10 +154,7 @@ export function warehouse(at: Tile) {
   const head = box(0.34, 0.08, 0.34, mat(0xffd155, { emissive: 0x332200 }))
   head.position.set(0, 1.1, 0)
   group.add(head)
-  const sign = label('WAREHOUSE', '#ffd155', 0.8)
-  sign.position.set(0, 2.0, -1.45)
-  group.add(sign)
-  return { group, head }
+  return head
 }
 
 export interface StationModel {
@@ -249,7 +254,7 @@ export interface RobotModel {
 }
 
 /** Low-profile yellow platform robot with a lifting deck. The deck stays axis-aligned. */
-export function robot(id: number): RobotModel {
+export function robot(id: number, labels = true): RobotModel {
   const group = new THREE.Group()
   const body = new THREE.Group()
   group.add(body)
@@ -308,6 +313,7 @@ export function robot(id: number): RobotModel {
   battery.renderOrder = 12
   battery.position.y = 0.8
   group.add(battery)
+  tag.visible = battery.visible = batteryTrack.visible = labels
   const halo = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.5, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, side: THREE.DoubleSide }))
   halo.rotation.x = -Math.PI/2
   halo.position.y = 0.015

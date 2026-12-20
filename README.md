@@ -11,11 +11,11 @@ npm run dev
 
 Open the local URL printed by Vite. Run `npm test` and `npm run build` before merging.
 
-**Run a shift** — Choose Hive or Independent, then press Run. Switching modes resets the floor. Select a robot to see its job and route, or a cell to see its request and cycle time. Drag to pan, use + and − to zoom, and press the percentage to recenter.
+**Run a shift** — Choose Hive or Independent, then press Run. Switching modes resets the floor. Select a robot to see its job and route, or a cell to see its request and cycle time. In 3D, drag to orbit, right-drag to pan, scroll to zoom and click the percentage to reset the camera. Choose 1× to inspect a transfer.
 
 **Shift comparison** keeps the latest completed standard run for each mode until you reload. Manual rushes and Hive disconnects are separate demos. The scheduled rush at 01:00 runs in both modes.
 
-**Stack** — Strict TypeScript, Vite, HTML/CSS controls, Canvas 2D for the isometric floor, and Node's built-in test runner. A single browser process keeps deployment simple. Pure simulation modules also run headlessly in Node for evaluation. No server, database or Python environment is required.
+**Stack** — Strict TypeScript, Vite, Three.js, cannon-es, HTML/CSS and Node's built-in test runner. The WebGL 2 view falls back to a pannable Canvas 2D floor if the browser cannot create a WebGL context. The factory, dispatch and crate tests run headlessly in Node.
 
 **[Pick your role and first use case](docs/team.md)** · [Shared types](src/shared/contracts.ts) · [Sample factory](src/shared/fixture.ts) · [Executable examples](tests/contracts.test.mjs)
 
@@ -59,11 +59,13 @@ Start with a rule that gives a larger bonus to cells closer to running out. For 
 
 Once the simulation runs without graphics, try a small reinforcement learning experiment. A single bandit agent chooses a fleet-wide urgency multiplier from 0, 1 or 2 for each training shift. Reward it with negative total shortage seconds. Evaluate the learned choice on a separate demand schedule. Label the active policy **Rule-based** or **Learned** accurately. If training misses the integration deadline, demo the rule and keep the same interface.
 
-## Simplified physics
+## Cargo and cell physics
 
-Use a fixed simulation tick and interpolate motion in an isometric view. Draw yellow platform robots with a raised deck and stacks of four colored crates. Lift and lower the whole stack at fixed pickup and drop points. Remove one visible crate per production cycle. Turn an empty cell's indicator red.
+The factory ticks every 0.25 seconds. A robot holds its service tile for a one-second transfer at each end of a trip. The factory credits four crates only when unloading finishes. Each cycle removes one crate from the oldest pallet. A stopped cell lights up red and resumes on delivery.
 
-Start at one tile per second unloaded and 75% of that speed loaded. Charge one battery unit per empty tile and two per loaded tile. Start at 100 units and recharge 10 units per second. Verify the longest round trip plus travel to a dock fits the battery budget. Keep lifting and acceleration visual. Skip rigid bodies, wheel simulation and loose cargo.
+Each moving pallet supports four upright rigid bodies. Gravity and contacts determine their vertical motion at 90 Hz. Lateral guides keep the stack over the forks. Each pallet has its own contact simulation, while lane reservations keep robots apart. Factory inventory and production stay deterministic across frame rates. The [loose-crate preview](src/view/three/demo.html) uses a tipping deck and unrestrained boxes in a shared world.
+
+Robots travel at one tile per second unloaded and a nominal 75% of that speed loaded. Travel times round up to the next simulation tick. Empty and loaded moves cost one and two battery units respectively. Robots start at 100 and recharge 10 units per second.
 
 ## Work delegation
 
