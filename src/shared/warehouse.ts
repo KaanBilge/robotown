@@ -93,8 +93,43 @@ export type Place =
   | { at: 'lift', rack: RackId }
   | { at: 'slot', slot: Slot }
   | { at: 'shipped', time: number }
+  /** Fell somewhere it should not be. `point` is in metres, `since` in simulated seconds. */
+  | { at: 'dropped', point: readonly [number, number], since: number }
 
 export interface Box { id: number, kind: Kind, place: Place }
+
+// ---------------------------------------------------------------- sensors
+
+/** The yard cranes reach the truck, the pile and the floor around them, so they tidy up there. */
+export function inYard(map: WarehouseMap, x: number, y: number) {
+  const { at, size } = map.pile.area
+  return x < at[0] + size[0] - 0.1 && y > at[1] - 0.7
+}
+
+/** Anything with a gripper: a pile crane, a rack robot by rack, or a floor robot's arm by ID. */
+export type Machine = 'load' | 'unload' | RackId | number
+
+/** What a box is physically resting on. */
+export type Support =
+  | { type: 'robot', id: number, centred: boolean }
+  | { type: 'pad', rack: RackId, centred: boolean }
+  | { type: 'slot', slot: Slot }
+  | { type: 'held', by: Machine }
+  | { type: 'pile' | 'truck' | 'ship' | 'floor' }
+
+/**
+ * What the sim can see of the physical world. Boxes slip and fall, so a transfer is
+ * finished only when the sensors say so, and a box that is not where it should be
+ * has been dropped. Without sensors the sim assumes every transfer works.
+ */
+export interface Sensors {
+  /** Null while a box is moving through the air. */
+  on(box: number): Support | null
+  /** x, height and y (south) in metres. */
+  where(box: number): readonly [number, number, number] | null
+  /** The machine's gripper is empty-handed or holding still, back in its travel position. */
+  ready(machine: Machine): boolean
+}
 
 // ---------------------------------------------------------------- orders
 
@@ -115,6 +150,8 @@ export interface Order {
 export type FloorJob =
   | { type: 'inbound', box: number, rack: RackId }
   | { type: 'outbound', order: number, rack: RackId }
+  /** Pick a dropped box up off the floor, then carry on with `then`. */
+  | { type: 'recover', box: number, rack: RackId, then: Exclude<FloorJob, { type: 'recover' }> }
 
 export interface FloorRobot {
   id: number
@@ -130,7 +167,7 @@ export interface FloorRobot {
   port: number | null
   /** Service in progress; `carrying` changes only when it ends. */
   busy: 'pickup' | 'drop' | null
-  /** Seconds of the current service remaining, out of transferSeconds. */
+  /** Seconds the current service still needs at least. At 0 it ends once the sensors confirm it. */
   busyFor: number
 }
 
@@ -178,6 +215,10 @@ export interface WarehouseSnapshot {
     backlog: number
     /** Seconds robots spent charging, summed. */
     charging: number
+    /** Boxes dropped, boxes robots put back on track, and boxes staff had to return to the pile. */
+    dropped: number
+    recovered: number
+    returned: number
   }
 }
 

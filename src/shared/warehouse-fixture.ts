@@ -58,7 +58,7 @@ export function warehouse(): WarehouseSnapshot {
       }
     }),
     trucks: [20, 90, 160, 230].map((at, i) => ({ at, boxes: load(12, i) })),
-    metrics: { received: 0, stored: 0, shipped: 0, leadTime: 0, backlog: 6, charging: 0 }
+    metrics: { received: 0, stored: 0, shipped: 0, leadTime: 0, backlog: 6, charging: 0, dropped: 0, recovered: 0, returned: 0 }
   }
 }
 

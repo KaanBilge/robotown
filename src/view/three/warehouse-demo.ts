@@ -1,6 +1,6 @@
 // Standalone preview of the warehouse scene, moved by the preview driver. Not part of the app entry.
-import { tick, type WarehouseSnapshot } from '../../shared/warehouse.ts'
-import { Replay } from './replay.ts'
+import { type WarehouseSnapshot } from '../../shared/warehouse.ts'
+import { play, Replay } from './replay.ts'
 import { createWarehouse, type WarehouseSelection } from './warehouse.ts'
 
 let sim = new Replay()
@@ -39,15 +39,14 @@ function describe(s: WarehouseSnapshot, value: WarehouseSelection) {
     if (!b) return ''
     const p = b.place
     const where = p.at === 'slot' ? `rack ${p.slot.rack}, column ${p.slot.column + 1}, row ${p.slot.row + 1}, level ${p.slot.level + 1}` :
-      p.at === 'floor' ? `on R${p.robot}` : p.at === 'pad' ? `on PAD ${p.rack}` : p.at === 'lift' ? `on the rack ${p.rack} robot` : p.at
+      p.at === 'floor' ? `on R${p.robot}` : p.at === 'pad' ? `on PAD ${p.rack}` : p.at === 'lift' ? `on the rack ${p.rack} robot` : p.at === 'dropped' ? 'dropped on the floor' : p.at
     return `Box ${b.id} · ${b.kind} · ${where}`
   }
   return 'Click a robot or a box'
 }
 
 function advance(seconds: number) {
-  elapsed += seconds
-  while (elapsed >= tick) { sim.step(); elapsed -= tick }
+  elapsed = play(sim, scene.motion, elapsed, seconds)
 }
 function show() {
   scene.update(sim.s, selected, elapsed)

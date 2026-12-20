@@ -194,6 +194,26 @@ function floorRobot(id: number) {
   const shell = block(body, [w, 0.15, w], [0, 0.145, 0], mat(red, { roughness: 0.4 }))
   block(body, [w - 0.04, 0.05, w - 0.04], [0, 0.245, 0], dark)
   const deck = block(body, [w - 0.02, 0.025, w - 0.02], [0, size.deck - 0.0135, 0], mat(0xaab4ba, { metalness: 0.5, roughness: 0.4 }))
+  for (const side of [-1, 1]) block(body, [w, size.rail, 0.02], [0, size.deck + size.rail / 2, side * (w / 2 - 0.01)], mat(red, { roughness: 0.4 }))
+  // Suction arm on a corner post, for picking boxes up off the floor.
+  const arm = new THREE.Group(), steelMat = steel()
+  group.add(arm)
+  const post = block(arm, [0.028, 1, 0.028], [0, 0, 0], steelMat)
+  const boom = block(arm, [1, 0.03, 0.035], [0, 0, 0], steelMat)
+  const hose = block(arm, [0.022, 1, 0.022], [0, 0, 0], steelMat)
+  const head = block(arm, [0.16, 0.03, 0.16], [0, 0, 0], dark)
+  const reachTo = (dx: number, y: number, dz: number, yaw: number) => {
+    const c = Math.cos(yaw), s = Math.sin(yaw), px = -0.205 * c - 0.205 * s, pz = 0.205 * s - 0.205 * c, high = 1.02
+    post.position.set(px, (0.28 + high) / 2, pz)
+    post.scale.y = high - 0.28
+    const lx = dx - px, lz = dz - pz
+    boom.position.set((dx + px) / 2, high, (dz + pz) / 2)
+    boom.rotation.y = -Math.atan2(lz, lx)
+    boom.scale.x = Math.max(0.05, Math.hypot(lx, lz))
+    head.position.set(dx, y + 0.015, dz)
+    hose.position.set(dx, (high + y) / 2, dz)
+    hose.scale.y = Math.max(0.02, high - y)
+  }
   const wheel = new THREE.CylinderGeometry(0.06, 0.06, 0.04, 14)
   wheel.rotateX(Math.PI / 2)
   for (const x of [-0.13, 0.13]) for (const z of [-0.19, 0.19]) {
@@ -204,9 +224,9 @@ function floorRobot(id: number) {
   const lights = [-1, 1].map(end => block(body, [0.012, 0.035, 0.26], [end * (w / 2 + 0.003), 0.15, 0], glow(0xfff2c0, 1.2), false))
   const led = lights[0].material as THREE.MeshStandardMaterial
   lights[1].material = led
-  tag(group, `R${id}`, '#ffffff', 0.5, [0, 0.98, 0], 'rgba(200,52,42,0.92)')
+  tag(group, `R${id}`, '#ffffff', 0.5, [0, 1.4, 0], 'rgba(200,52,42,0.92)')
   const bar = new THREE.Group()
-  bar.position.y = 0.78
+  bar.position.y = 1.2
   const plane = (bw: number, bh: number, color: number, order: number) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), new THREE.MeshBasicMaterial({ color, depthTest: false }))
     m.renderOrder = order
@@ -218,12 +238,12 @@ function floorRobot(id: number) {
   group.add(bar)
   const halo = ring(0.36, 0.44)
   group.add(halo)
-  return { group, body, led, bar, charge, halo, pick: [shell, deck] }
+  return { group, body, led, bar, charge, halo, reachTo, pick: [shell, deck] }
 }
 
 function rackRobot(id: number, rail: number) {
   const group = new THREE.Group(), steelMat = steel(), shell = mat(blue, { roughness: 0.4 })
-  const height = shelfHeight(3) + size.hop + size.boxHeight + 0.35, x = rail + 0.35
+  const height = shelfHeight(3) + size.hop + size.boxHeight + 0.2, x = rail + 0.35
   const base = block(group, [0.24, 0.2, 0.5], [x, 0.15, 0], shell)
   const masts = [-0.15, 0.15].map(z => block(group, [0.07, height, 0.07], [x, height / 2 + 0.1, z], shell))
   block(group, [0.1, 0.08, 0.42], [x, height + 0.12, 0], shell)
@@ -257,8 +277,8 @@ function crane(map: WarehouseMap, color: number, y: number) {
   const plate = block(g, [0.32, 0.03, 0.32], [0, 0, 0], mat(color))
   return {
     group: g,
-    set([x, bottom, z]: number[]) {
-      const grip = bottom + size.boxHeight + 0.018
+    set([x, top, z]: number[]) {
+      const grip = top + 0.015
       bridge.position.x = trolley.position.x = x
       trolley.position.z = z
       plate.position.set(x, grip, z)
@@ -444,7 +464,7 @@ export function createWarehouse(canvas: HTMLCanvasElement, select: (value: Wareh
   }
   frame = requestAnimationFrame(loop)
 
-  const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3()
+  const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), at = new THREE.Vector3()
   function update(s: WarehouseSnapshot, selected: WarehouseSelection, elapsed: number) {
     if (map !== s.map) build(s)
     latest = s
@@ -454,10 +474,12 @@ export function createWarehouse(canvas: HTMLCanvasElement, select: (value: Wareh
       const m = robots.get(r.id)!, p = motion.robots.get(r.id)!
       m.group.position.set(p.x, 0, p.z)
       m.body.rotation.y = p.yaw
+      const arm = motion.arms.get(r.id)!
+      m.reachTo(arm[0] - p.x, arm[1], arm[2] - p.z, p.yaw)
       const full = r.battery / battery.full
       m.charge.scale.x = Math.max(0.01, full)
       ;(m.charge.material as THREE.MeshBasicMaterial).color.setHex(r.battery < battery.goCharge ? 0xff4b3a : r.battery < 45 ? 0xffb02e : 0x47e07a)
-      const color = r.port !== null ? 0x47e07a : r.job ? 0xfff2c0 : 0x66737a
+      const color = r.port !== null ? 0x47e07a : r.job?.type === 'recover' ? 0xff8a1f : r.job ? 0xfff2c0 : 0x66737a
       m.led.color.setHex(color)
       m.led.emissive.setHex(color)
       m.halo.visible = selected?.type === 'floor' && selected.id === r.id
@@ -465,10 +487,11 @@ export function createWarehouse(canvas: HTMLCanvasElement, select: (value: Wareh
     for (const l of s.lifts) {
       const m = lifts.get(l.rack)!, p = motion.lifts.get(l.rack)!
       m.group.position.z = p.z
-      m.carriage.position.y = p.y + size.boxHeight + 0.018
-      m.plate.position.x = p.x
-      m.arm.scale.x = m.x - p.x + 0.1
-      m.arm.position.x = (m.x + p.x - 0.1) / 2
+      const [gx, gy, gz] = p.grip
+      m.carriage.position.set(0, gy + 0.015, gz - p.z)
+      m.plate.position.x = gx
+      m.arm.scale.x = m.x - gx + 0.1
+      m.arm.position.x = (m.x + gx - 0.1) / 2
       m.halo.visible = selected?.type === 'lift' && selected.rack === l.rack
     }
     cranes.unload.set(motion.cranes.unload)
@@ -482,7 +505,7 @@ export function createWarehouse(canvas: HTMLCanvasElement, select: (value: Wareh
       if (b.at[1] < -5) continue
       const stack = stacks[kinds.indexOf(b.kind)]
       if (stack.ids.length === capacity) continue
-      turn.setFromAxisAngle(up, b.yaw)
+      turn.set(...b.q)
       stack.mesh.setMatrixAt(stack.ids.length, matrix.compose(at.set(...b.at), turn, one))
       stack.ids.push(b.id)
       if (selected?.type === 'box' && selected.id === b.id) {
@@ -516,6 +539,7 @@ export function createWarehouse(canvas: HTMLCanvasElement, select: (value: Wareh
       canvas.removeEventListener('pointerdown', onDown)
       canvas.removeEventListener('pointerup', onUp)
       controls.dispose()
+      motion.dispose()
       discard(layout)
       for (const { mesh } of stacks) discard(mesh)
       discard(marker)

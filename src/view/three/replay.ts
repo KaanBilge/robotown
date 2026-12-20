@@ -1,12 +1,18 @@
 // Preview driver for the warehouse scene and its tests. It moves robots and boxes
 // legally enough to exercise the renderer. The real Hive and robots modules replace it.
 import { allSlots, warehouse } from '../../shared/warehouse-fixture.ts'
-import { battery, floorSpeed, kinds, liftSpeed, loadedFactor, railSpeed, sameTile, slotKey, tick, transferSeconds,
-  type Box, type FloorRobot, type Order, type RackId, type RackRobot, type Slot, type Tile, type WarehouseSnapshot } from '../../shared/warehouse.ts'
+import { battery, floorSpeed, inYard, kinds, liftSpeed, loadedFactor, railSpeed, sameTile, slotKey, tick, transferSeconds,
+  type Box, type FloorJob, type FloorRobot, type Order, type RackId, type RackRobot, type Sensors, type Slot, type Tile, type WarehouseSnapshot } from '../../shared/warehouse.ts'
 
 const key = (t: Tile) => `${t[0]},${t[1]}`
 const ticks = (seconds: number) => Math.ceil(seconds / tick - 1e-9) * tick
 const park = 13
+/** How far a floor robot's arm reaches from the middle of its tile, in metres. */
+const reach = 1.3
+/** After this long on the floor, staff bring a box back to the pile. */
+const patience = 45
+/** A transfer that takes longer than this has jammed. */
+const jammed = 14
 
 /** Who may use a rack's PAD: one inbound or outbound box at a time, from claim to clear. */
 type PadUse = { type: 'inbound' | 'outbound', box: number } | null
@@ -24,16 +30,25 @@ export class Replay {
   private reserved = new Map<string, number>()
   private nextBox = Math.max(...this.s.boxes.map(b => b.id)) + 1
   private unload = 0
+  private sensors: Sensors | null = null
+  /** How many ticks in a row a box has been seen out of place. */
+  private astray = new Map<number, number>()
+  private busySince = new Map<number | RackId, number>()
+  private litter = new Set<string>()
 
   private box(id: number) { return this.s.boxes.find(b => b.id === id)! }
   private rack(id: RackId) { return this.s.map.racks.find(r => r.id === id)! }
 
-  step() {
+  /** One tick. With sensors, transfers wait for the physical box and drops are noticed. */
+  step(sensors: Sensors | null = null) {
     const s = this.s
+    this.sensors = sensors
     for (const r of [...s.floor, ...s.lifts]) if (r.busy) r.busyFor = Math.max(0, r.busyFor - tick)
     for (const r of s.floor) if (!r.travelRemaining) r.from = r.at
     for (const l of s.lifts) if (!l.travelRemaining) { l.fromRow = l.row; l.fromLevel = l.level }
     this.supply()
+    this.inspect()
+    this.rescue()
     this.assign()
     for (const l of s.lifts) this.lift(l)
     for (const r of s.floor) this.floor(r)
@@ -48,13 +63,156 @@ export class Replay {
       for (const kind of s.trucks.shift()!.boxes) s.boxes.push({ id: this.nextBox++, kind, place: { at: 'truck' } })
       this.unload = s.time + 1
     }
-    const waiting = s.boxes.find(b => b.place.at === 'truck')
+    if (this.sensors) {
+      for (const b of s.boxes) if (b.place.at === 'truck' && this.sensors.on(b.id)?.type === 'pile') {
+        b.place = { at: 'pile' }
+        s.metrics.received++
+      }
+    }
+    const waiting = this.sensors ? undefined : s.boxes.find(b => b.place.at === 'truck')
     if (waiting && s.time >= this.unload) {
       waiting.place = { at: 'pile' }
       s.metrics.received++
       this.unload = s.time + 2 * transferSeconds
     }
     if (s.time && s.time % 10 === 0) s.orders.push({ id: s.orders.length + 1, kind: kinds[(s.time / 10 * 3) % 4], created: s.time, box: null, status: 'open', shipped: null })
+  }
+
+  // ------------------------------------------------------------- drops and recovery
+
+  /** Compare where every box should be with where the sensors see it. */
+  private inspect() {
+    const { s, sensors } = this
+    this.litter.clear()
+    if (!sensors) return
+    for (const b of s.boxes) {
+      const p = b.place
+      if (p.at === 'shipped') continue
+      const on = sensors.on(b.id), at = sensors.where(b.id)
+      if (p.at === 'dropped') {
+        if (at) b.place = { ...p, point: [at[0], at[2]] }
+        if (on?.type === 'pile' && !this.handled(b.id)) { b.place = { at: 'pile' }; s.metrics.recovered++ }
+        else if (at) this.litter.add(key([Math.round(at[0]), Math.round(at[2])]))
+        continue
+      }
+      if (!on || on.type === 'held') continue
+      const robot = p.at === 'floor' ? s.floor.find(r => r.id === p.robot) : undefined
+      const lift = p.at === 'lift' ? s.lifts.find(l => l.rack === p.rack) : undefined
+      const fine = p.at === 'slot' ? on.type === 'slot' && slotKey(on.slot) === slotKey(p.slot) :
+        robot ? (on.type === 'robot' && on.id === robot.id) || (robot.busy === 'drop' && (on.type === 'pad' || on.type === 'ship')) :
+        lift ? lift.busy === 'give' && (on.type === 'slot' || on.type === 'pad') :
+        p.at === 'pad' ? on.type === 'pad' || on.type === 'robot' :
+        on.type !== 'floor'
+      if (fine) { this.astray.delete(b.id); continue }
+      // One odd reading can be a wobble. Two in a row is a drop.
+      const seen = (this.astray.get(b.id) ?? 0) + 1
+      this.astray.set(b.id, seen)
+      if (seen >= 2 && at) this.dropped(b, at)
+    }
+  }
+
+  private dropped(b: Box, at: readonly [number, number, number]) {
+    const { s } = this, was = b.place
+    this.astray.delete(b.id)
+    s.metrics.dropped++
+    b.place = { at: 'dropped', point: [at[0], at[2]], since: s.time }
+    for (const r of s.floor) {
+      const job = r.job
+      if (!job) continue
+      const mine = was.at === 'floor' ? was.robot === r.id : r.busy === 'pickup' && job.type === 'inbound' && job.box === b.id
+      if (mine) {
+        r.carrying = null
+        r.busy = null
+        // The robot that dropped it goes back for it.
+        r.job = job.type === 'recover' ? job : { type: 'recover', box: b.id, rack: job.rack, then: job }
+      } else if (r.busy === 'pickup' && job.type === 'outbound' && this.order(b.id)?.id === job.order) {
+        r.busy = null
+        r.job = { type: 'recover', box: b.id, rack: job.rack, then: job }
+      }
+    }
+    for (const l of s.lifts) if (l.task?.box === b.id) { l.carrying = null; l.busy = null }
+  }
+
+  private handled(box: number) {
+    return this.s.floor.some(r => r.job?.type === 'recover' && r.job.box === box) || this.s.lifts.some(l => l.task?.box === box)
+  }
+
+  /** The rack robot that can reach a point from its rail. */
+  private near([x, y]: readonly [number, number]) {
+    return this.s.map.racks.find(r => x > r.rail - 2.3 && x < r.rail + 0.45 && y > r.rows[0] - 0.45 && y < r.pad[1] + 0.45)
+  }
+
+  /** Give every dropped box to a machine that can reach it. */
+  private rescue() {
+    const { s } = this
+    for (const b of s.boxes) {
+      if (b.place.at !== 'dropped') continue
+      const { point, since } = b.place, order = this.order(b.id)
+      if (s.time - since > patience && !s.lifts.some(l => l.carrying === b.id) && this.sensors?.on(b.id)?.type !== 'held') {
+        // Nobody could get it. Staff return it, and the Hive fills the order with another box.
+        b.place = { at: 'pile' }
+        s.metrics.returned++
+        if (order) { order.box = null; order.status = 'open' }
+        for (const r of s.floor) if (r.job && (r.job.type === 'recover' ? r.job.box === b.id : r.job.type === 'outbound' && r.job.order === order?.id)) { r.job = null; r.busy = null }
+        for (const l of s.lifts) if (l.task?.box === b.id) { l.task = null; l.busy = null }
+        for (const [rack, use] of this.pads) if (use?.box === b.id) this.pads.set(rack, null)
+        continue
+      }
+      if (this.handled(b.id) || inYard(s.map, point[0], point[1])) continue
+      const rack = this.near(point), pad = rack && this.pads.get(rack.id)
+      if (rack) {
+        const l = s.lifts.find(l => l.rack === rack.id)!
+        if (l.task || l.travelRemaining > 0) continue
+        if (order) {
+          if (pad && pad.box !== b.id) continue
+          this.claim(rack.id, 'outbound', b.id)
+          order.status = 'fetching'
+          l.task = { type: 'fetch', box: b.id, order: order.id }
+        } else {
+          const slot = this.freeSlot(rack.id)
+          if (slot) l.task = { type: 'store', box: b.id, slot }
+        }
+        continue
+      }
+      const robot = s.floor.filter(r => !r.job && r.carrying === null && r.port === null && r.battery >= battery.goCharge)
+        .sort((a, c) => Math.hypot(a.at[0] - point[0], a.at[1] - point[1]) - Math.hypot(c.at[0] - point[0], c.at[1] - point[1]) || a.id - c.id)[0]
+      if (!robot || !this.stand(robot, point)) continue
+      const id = s.map.racks.map(r => r.id).sort((a, c) => this.filled(a) - this.filled(c))[0]
+      const then: Exclude<FloorJob, { type: 'recover' }> = order ? { type: 'outbound', order: order.id, rack: id } : { type: 'inbound', box: b.id, rack: id }
+      robot.job = { type: 'recover', box: b.id, rack: id, then }
+    }
+  }
+
+  /** The closest lane tile from which a robot's arm reaches a point. */
+  private stand(r: FloorRobot, [x, y]: readonly [number, number]): Tile | null {
+    const gap = (t: Tile) => Math.hypot(t[0] - x, t[1] - y)
+    const good = (t: Tile) => gap(t) < reach && gap(t) > 0.55
+    if (good(r.at)) return r.at
+    return this.s.map.lanes.filter(t => good(t) && !this.spurs.has(key(t)) && !this.litter.has(key(t)))
+      .sort((a, b) => this.distance(r.at, a) - this.distance(r.at, b) || gap(a) - gap(b))[0] ?? null
+  }
+
+  private freeSlot(rack: RackId): Slot | undefined {
+    const used = new Set(this.s.boxes.map(b => b.place.at === 'slot' ? slotKey(b.place.slot) : ''))
+    return allSlots(this.s.map).filter(q => q.rack === rack && !used.has(slotKey(q)))
+      .sort((a, b) => b.row - b.level - a.row + a.level || a.column - b.column)[0]
+  }
+
+  /** A service ends after its minimum time, and only when the sensors confirm it. */
+  private finished(machine: number | RackId, busyFor: number, confirm: (see: Sensors) => boolean) {
+    if (!this.busySince.has(machine)) this.busySince.set(machine, this.s.time)
+    if (busyFor > 0 || (this.sensors && !confirm(this.sensors))) return false
+    this.busySince.delete(machine)
+    return true
+  }
+
+  /** The box has been stuck in a transfer for too long: treat it as dropped, so someone picks it up. */
+  private unjam(machine: number | RackId, box: Box) {
+    if (this.s.time - (this.busySince.get(machine) ?? this.s.time) < jammed) return
+    const at = this.sensors?.where(box.id)
+    if (!at || this.sensors!.on(box.id)?.type === 'held') return
+    this.busySince.delete(machine)
+    if (box.place.at !== 'dropped') this.dropped(box, at)
   }
 
   private order(box: number) { return this.s.orders.find(o => o.box === box && o.status !== 'shipped') }
@@ -72,6 +230,10 @@ export class Replay {
     const free = () => s.floor.filter(r => !r.job && r.port === null && !r.busy && r.battery >= battery.goCharge)
     const nearest = (to: Tile): FloorRobot | undefined =>
       free().sort((a, b) => this.distance(a.at, to) - this.distance(b.at, to) || a.id - b.id)[0]
+    for (const o of s.orders) if (o.status === 'onPad') {
+      const p = this.box(o.box!).place
+      if (p.at === 'pad') this.staff(p.rack, o)
+    }
     for (const l of s.lifts) {
       if (this.pads.get(l.rack) || l.task) continue
       const order = s.orders.find(o => o.status === 'fetching' && this.rackOf(o) === l.rack)
@@ -89,6 +251,7 @@ export class Replay {
     }
     for (const b of s.boxes.filter(b => b.place.at === 'pile')) {
       if (s.floor.some(r => r.job?.type === 'inbound' && r.job.box === b.id)) continue
+      if (this.sensors && this.sensors.on(b.id)?.type !== 'pile') continue
       const count = (id: RackId) => s.floor.filter(r => r.job?.type === 'inbound' && r.job.rack === id).length
       const rack = s.map.racks.map(r => r.id).filter(id => count(id) < 1)
         .sort((a, c) => count(a) - count(c) || this.filled(a) - this.filled(c))[0] as RackId | undefined
@@ -100,6 +263,16 @@ export class Replay {
       const port = s.map.ports.findIndex((_, i) => !s.floor.some(o => o.port === i))
       if (port >= 0) r.port = port
     }
+  }
+
+  /** Make sure a robot is coming for an order that waits on a PAD. */
+  private staff(rack: RackId, order: Order) {
+    if (this.s.floor.some(r => r.job && (r.job.type === 'recover' ? r.job.then : r.job).type === 'outbound' &&
+      ((r.job.type === 'recover' ? r.job.then : r.job) as { order: number }).order === order.id)) return
+    const { padService } = this.rack(rack)
+    const robot = this.s.floor.filter(r => !r.job && r.port === null && r.battery >= battery.goCharge)
+      .sort((a, b) => this.distance(a.at, padService) - this.distance(b.at, padService) || a.id - b.id)[0]
+    if (robot) robot.job = { type: 'outbound', order: order.id, rack }
   }
 
   private claim(rack: RackId, type: 'inbound' | 'outbound', box: number) {
@@ -116,31 +289,46 @@ export class Replay {
     if (l.travelRemaining > 0) return
     const pad = this.pads.get(l.rack)
     if (l.busy) {
-      if (l.busyFor > 0) return
       const task = l.task!, b = this.box(task.box)
+      const done = this.finished(l.rack, l.busyFor, see => {
+        const on = see.on(b.id)
+        if (!see.ready(l.rack)) return false
+        if (l.busy === 'take') return on?.type === 'held' && on.by === l.rack
+        return task.type === 'store' ? on?.type === 'slot' && slotKey(on.slot) === slotKey(task.slot) : on?.type === 'pad' && on.rack === l.rack
+      })
+      if (!done) return this.unjam(l.rack, b)
+      if (b.place.at === 'dropped') this.s.metrics.recovered++
       if (l.busy === 'take') {
         b.place = { at: 'lift', rack: l.rack }
         l.carrying = b.id
-        if (task.type === 'store') this.pads.set(l.rack, null)
+        if (task.type === 'store' && pad?.box === b.id) this.pads.set(l.rack, null)
       } else {
         l.carrying = null
         if (task.type === 'store') { b.place = { at: 'slot', slot: task.slot }; this.s.metrics.stored++ }
-        else { b.place = { at: 'pad', rack: l.rack }; this.order(b.id)!.status = 'onPad' }
+        else {
+          b.place = { at: 'pad', rack: l.rack }
+          const order = this.order(b.id)!
+          order.status = 'onPad'
+          this.staff(l.rack, order)
+        }
         l.task = null
       }
       l.busy = null
       return
     }
     if (!l.task && pad?.type === 'inbound' && this.box(pad.box).place.at === 'pad') {
-      const used = new Set(this.s.boxes.map(b => b.place.at === 'slot' ? slotKey(b.place.slot) : ''))
-      const slot = allSlots(this.s.map).filter(q => q.rack === l.rack && !used.has(slotKey(q)))
-        .sort((a, b) => b.row - b.level - a.row + a.level || a.column - b.column)[0]
+      const slot = this.freeSlot(l.rack)
       if (slot) l.task = { type: 'store', box: pad.box, slot }
     }
     if (!l.task) return
     const place = this.box(l.task.box).place
-    const slot: Slot | null = l.task.type === 'store' ? (l.carrying !== null ? l.task.slot : null) : place.at === 'slot' ? place.slot : null
-    const row = slot ? slot.row : park, level = slot ? slot.level : 0
+    let row = park, level = 0
+    if (l.task.type === 'store' && l.carrying !== null) ({ row, level } = l.task.slot)
+    else if (l.carrying === null && place.at === 'slot') ({ row, level } = place.slot)
+    else if (l.carrying === null && place.at === 'dropped') {
+      row = Math.min(park, Math.max(0, Math.round(place.point[1]) - this.rack(l.rack).rows[0]))
+      level = Math.min(3, Math.max(0, Math.floor((this.sensors?.where(l.task.box)?.[1] ?? 0) / 0.85)))
+    }
     if (l.row === row && l.level === level) {
       l.busy = l.carrying !== null ? 'give' : 'take'
       l.busyFor = transferSeconds
@@ -155,6 +343,10 @@ export class Replay {
     const { map } = this.s
     if (r.port !== null) return map.ports[r.port]
     if (!r.job) return this.drive.get(r.id)!.home
+    if (r.job.type === 'recover') {
+      const p = this.box(r.job.box).place
+      return (p.at === 'dropped' && this.stand(r, p.point)) || this.drive.get(r.id)!.home
+    }
     const service = this.rack(r.job.rack).padService
     if (r.job.type === 'outbound') return r.carrying === null ? service : this.conveyor(r)
     if (r.carrying === null) return map.pile.service
@@ -171,13 +363,28 @@ export class Replay {
     if (r.travelRemaining > 0) return
     const job = r.job
     if (r.busy) {
-      if (r.busyFor > 0) return
-      const id = r.busy === 'drop' ? r.carrying! : job!.type === 'inbound' ? job!.box : this.s.orders.find(o => o.id === job!.order)!.box!
+      const id = r.busy === 'drop' ? r.carrying! : job!.type === 'outbound' ? this.s.orders.find(o => o.id === job!.order)!.box! : job!.box
       const b = this.box(id)
+      const done = this.finished(r.id, r.busyFor, see => {
+        const on = see.on(id)
+        if (r.busy === 'drop') return job!.type === 'inbound' ? on?.type === 'pad' && on.centred : on?.type === 'ship'
+        return on?.type === 'robot' && on.id === r.id && (job!.type === 'outbound' ? on.centred : see.ready(job!.type === 'recover' ? r.id : 'load'))
+      })
+      if (!done) return this.unjam(r.id, b)
+      if (job!.type === 'recover') {
+        this.s.metrics.recovered++
+        const order = this.order(id)
+        if (order) order.status = 'toShip'
+        for (const [rack, use] of this.pads) if (use?.type === 'outbound' && use.box === id) this.pads.set(rack, null)
+        r.job = job!.then
+      }
       if (r.busy === 'pickup') {
         b.place = { at: 'floor', robot: r.id }
         r.carrying = id
-        if (job!.type === 'outbound') { this.pads.set(job!.rack, null); this.order(id)!.status = 'toShip' }
+        if (job!.type === 'outbound') {
+          if (this.pads.get(job!.rack)?.box === id) this.pads.set(job!.rack, null)
+          this.order(id)!.status = 'toShip'
+        }
       } else {
         r.carrying = null
         r.job = null
@@ -193,6 +400,16 @@ export class Replay {
       }
       r.busy = null
     }
+    if (r.job?.type === 'recover') {
+      const p = this.box(r.job.box).place
+      // Someone else got to it, or it rolled back into place.
+      if (p.at !== 'dropped') r.job = null
+      else if (sameTile(this.stand(r, p.point) ?? [-1, -1], r.at)) {
+        r.busy = 'pickup'
+        r.busyFor = transferSeconds
+        return
+      }
+    }
     const goal = this.commit(r)
     if (!sameTile(r.at, goal)) { this.move(r, goal); return }
     if (r.port !== null) {
@@ -202,7 +419,7 @@ export class Replay {
       return
     }
     const current = r.job
-    if (!current || sameTile(goal, this.drive.get(r.id)!.home)) return
+    if (!current || current.type === 'recover' || sameTile(goal, this.drive.get(r.id)!.home)) return
     const ready = r.carrying !== null || current.type === 'inbound' ||
       this.s.boxes.some(b => b.place.at === 'pad' && b.place.rack === current.rack && this.order(b.id)?.id === current.order)
     if (ready) {
@@ -231,6 +448,10 @@ export class Replay {
 
   /** Shortest way between two spurs or lane tiles, never doubling back on a lane. */
   private route(from: Tile, to: Tile, heading: Tile | null = null, avoid?: string): Tile[] | null {
+    const clear = this.litter.size ? this.search(from, to, heading, avoid, true) : null
+    return clear ?? this.search(from, to, heading, avoid, false)
+  }
+  private search(from: Tile, to: Tile, heading: Tile | null, avoid: string | undefined, tidy: boolean): Tile[] | null {
     interface Node { at: Tile, heading: Tile | null, back: Node | null }
     const seen = new Set<string>()
     const queue: Node[] = [{ at: from, heading: this.spurs.has(key(from)) ? null : heading, back: null }]
@@ -244,7 +465,7 @@ export class Replay {
       for (const d of [[0, 1], [0, -1], [1, 0], [-1, 0]] as Tile[]) {
         const n: Tile = [at[0] + d[0], at[1] + d[1]], k = key(n), state = k + '/' + key(d)
         if (h && h[0] === -d[0] && h[1] === -d[1]) continue
-        if (seen.has(state) || !this.lanes.has(k) || k === avoid || (this.spurs.has(k) && !sameTile(n, to))) continue
+        if (seen.has(state) || !this.lanes.has(k) || k === avoid || (tidy && this.litter.has(k)) || (this.spurs.has(k) && !sameTile(n, to))) continue
         seen.add(state)
         queue.push({ at: n, heading: d, back: node })
       }
@@ -308,4 +529,20 @@ export class Replay {
     d.turned = turned
     d.waited = 0
   }
+}
+
+/** Play sim and physics together. Returns the simulated seconds since the sim's last step. */
+export function play(sim: Replay, motion: Sensors & { update(s: WarehouseSnapshot, elapsed: number): void }, elapsed: number, seconds: number,
+  each?: (s: WarehouseSnapshot) => void) {
+  while (seconds > 1e-9) {
+    const d = Math.min(seconds, tick - elapsed)
+    elapsed += d
+    seconds -= d
+    motion.update(sim.s, elapsed)
+    if (elapsed < tick - 1e-9) continue
+    sim.step(motion)
+    each?.(sim.s)
+    elapsed = 0
+  }
+  return elapsed
 }
