@@ -1,0 +1,41 @@
+# Parallel build guide
+
+Start each branch from the latest main with `git switch -c <branch>`. Branch names below are suggestions. Each person can start immediately with `sample()` from [fixture.ts](../src/shared/fixture.ts). It returns a fresh state every call.
+
+| Person and branch | Own these files | First 45 minutes |
+|---|---|---|
+| 1 · codex/factory | src/factory/, src/main.ts, src/shared/ | Replay a scripted claim, pickup and delivery. Check location, capacity and battery before accepting events. Add a headless shift runner. |
+| 2 · codex/robots | src/robots/ | Replace Manhattan estimates with lane paths. Run one robot through warehouse pickup and delivery using zero bonuses. |
+| 3 · codex/hive | src/hive/ | Evaluate urgent versus nearby jobs on fixture variants. Record per-mode results and write a matched-shift comparison using step. |
+| 4 · codex/view | src/view/, index.html | Draw lanes, warehouse, docks, colored stacks and yellow robots on Canvas from a static sample. Preserve controls. |
+
+Add tests in separate `tests/<role>.test.mjs` files. Person 1 coordinates changes to shared types and dependencies. Merge small changes at minutes 45, 90 and 135. Keep exported signatures stable so the other branches still build.
+
+## Common priorities and acceptance cases
+
+P0 is the first integrated demo. Complete it before P1. At minute 135 stop adding features and verify a repeatable run.
+
+| Priority | Use case | Acceptance check | Owner |
+|---|---|---|---|
+| P0 | Supply a starving cell | One robot claims an empty cell, visits the warehouse, picks up four crates and unloads at the requested tile. Production resumes and the job clears. | 2 + 1 |
+| P0 | Avoid conflicts | Four robots choose in ID order. No two claim the same cell, occupy the same tile or swap through one another. A waiting robot retries next tick. | 2 |
+| P0 | Choose between distance and need | Set F stock to zero on a fresh sample. Robot 1 picks B independently and F with Hive. | 3 + 2 |
+| P0 | See a shortage | Each finished cycle removes one visible crate. A stopped cell turns red. Two empty cells for five seconds add ten shortage cell-seconds. | 4 + 3 |
+| P0 | Compare shifts | Start each mode from reset, run 720 ticks, double F demand during [60,105) and retain both totals. Repeating a mode reproduces its totals. | 1 + 3 + 4 |
+| P0 | Lose Hive connectivity | Disconnect during a delivery. Existing jobs survive, all bonuses become zero and the next claim uses distance. | 2 + 4 |
+| P1 | Recharge safely | Reject jobs without enough battery to finish and reach a dock. Reserve a free dock, charge to 100 and release. Never assign one dock twice. | 2 + 1 |
+| P1 | Show cargo movement | Animate pickup, slower loaded travel and unloading without changing simulation time. | 4 |
+| P2 | Learn a bonus multiplier | Train only after matched runs work. Report held-out results separately and identify the policy in the UI. | 3 |
+
+If charging is unfinished, use the same generous battery budget for both demo runs and disclose it. Avoid claiming a performance gain until both modes complete real deliveries.
+
+## Integration contract
+
+[contracts.ts](../src/shared/contracts.ts) defines the data. The factory owns mutable state. Planners, scoring and rendering read the snapshot without mutating it.
+
+1. The browser sends reset, rush or disconnect through `command`. Play/pause belongs to the browser. Reset creates a clean shift. Manual disruptions belong in a separate demo run.
+2. Each `step` starts a scheduled rush at second 60, calls `priorities(s)` for per-cell bonuses in seconds, then calls `plan(s, bonuses)` for ordered events. The robots module owns all route and reservation decisions. The starter planner emits claims only.
+3. Person 1 applies events, counts empty cells, advances production, updates travel timers and requests, then advances time by 0.25 seconds. The starter reducer trusts the planner for physical legality. A request is keyed by cell ID and stays suppressed while a robot has that job.
+4. The view receives the updated state through the render function returned by `mount(send)`. Save completed results before reset. Use the same step function without browser timers for headless runs.
+
+Coordinates are integer [x,y] tiles from the top left. Station positions are service tiles on the lanes. Draw buildings beside those tiles. Move one cardinal tile when travelRemaining is zero and wait for it to expire before another move or service event. Robot IDs start at 1. Dock indices start at 0. Cell progress is the fraction of one cycle completed. Stock counts crates. A pallet holds four crates and capacity is eight per cell.

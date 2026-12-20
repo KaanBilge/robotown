@@ -1,0 +1,45 @@
+export const ids = ['A','B','C','D','E','F'] as const
+export type CellId = typeof ids[number]
+export type Mode = 'independent' | 'hive'
+export type Tile = readonly [number, number]
+export type Bonuses = Record<CellId, number>
+export interface Cell {
+  id: CellId
+  part: 'red' | 'blue' | 'gold'
+  at: Tile
+  stock: number
+  cycle: number
+  progress: number
+}
+export interface Robot {
+  id: number
+  at: Tile
+  battery: number
+  job: CellId | null
+  loaded: boolean
+  dock: number | null
+  travelRemaining: number
+}
+export interface Snapshot {
+  time: number
+  mode: Mode
+  rushUntil: number
+  map: { warehouse: Tile, docks: Tile[], lanes: Tile[] }
+  cells: Cell[]
+  robots: Robot[]
+  requests: CellId[]
+  metrics: { shortage: number, units: number }
+}
+export type Command = { type: 'reset', mode: Mode } | { type: 'rush' | 'disconnect' }
+export type Event = { robot: number } & (
+  | { type: 'claim', cell: CellId }
+  | { type: 'move', to: Tile }
+  | { type: 'reserveDock', index: number }
+  | { type: 'pickup' | 'deliver' | 'charge' | 'releaseDock' }
+)
+export const tick = 0.25
+export const pallet = 4
+export const duration = 180
+export function cycleSeconds(s: Snapshot, c: Cell) {
+  return c.id === 'F' && s.time < s.rushUntil ? c.cycle / 2 : c.cycle
+}

@@ -1,5 +1,24 @@
 # RoboTown — Hive-assisted factory logistics
 
+## Start here
+
+Use Node 22.18+ and npm. From a fresh checkout run
+
+```sh
+npm ci
+npm run dev
+```
+
+Open the local URL printed by Vite. Run `npm test` and `npm run build` before merging.
+
+**Starter status** — Press Run to see claims, consumption and shortage counters. Movement, charging decisions, automatic deliveries, isometric rendering and saved comparisons are still team tasks. Preview totals cannot establish a winner.
+
+**Stack** — Strict TypeScript, Vite, HTML/CSS controls, Canvas 2D for the planned isometric floor, and Node's built-in test runner. A single browser process keeps deployment simple. Pure simulation modules also run headlessly in Node for evaluation. No server, database or Python environment is required.
+
+**[Pick your role and first use case](docs/team.md)** · [Shared types](src/shared/contracts.ts) · [Sample factory](src/shared/fixture.ts) · [Executable examples](tests/contracts.test.mjs)
+
+## Experiment
+
 **Four people · Three hours · One live experiment**
 
 Can shared priorities help autonomous robots keep an automotive assembly floor supplied? Run the same shift twice, first with independent robots and then with Hive assistance. Compare how long workstations sit idle waiting for parts.
@@ -64,7 +83,7 @@ Use one shared simulation and one browser view. These numbered roles can be clai
 
 | Minutes | Team checkpoint |
 |---|---|
-| 0–15 | Claim roles, agree on the snapshot and map, and choose a familiar rendering stack. |
+| 0–15 | Claim roles, run the starter, and inspect the shared snapshot and map. |
 | 15–45 | Build the first handoffs in parallel using the sample snapshot. |
 | 45–90 | Person 1 integrates the first visible delivery. Scale to four robots and verify inventory, reservations and charging. |
 | 90–135 | Connect priorities, rush demand, disconnect and metrics. Try training only once headless runs work. |
