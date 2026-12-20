@@ -12,6 +12,7 @@ test('reject remote, duplicate, over-capacity and premature handoffs', () => {
   act('pickup')
   assert.equal(r.loaded,false)
   r.at = s.map.warehouse
+  r.palletReadyAt = 0 // the rail robot already has the pallet down
   act('startPickup')
   act('pickup')
   assert.equal(r.loaded,false)

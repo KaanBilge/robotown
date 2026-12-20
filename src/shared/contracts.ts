@@ -24,6 +24,8 @@ export interface Robot {
   loaded: boolean
   dock: number | null
   travelRemaining: number
+  // When the rail robot will have this robot's pallet on the pickup slot; null until it starts fetching.
+  palletReadyAt: number | null
 }
 // A message one robot broadcasts to all others for one tick (owner: sude).
 // claim: "I'm taking this cell"   path: "my next tiles"
@@ -52,6 +54,8 @@ export interface Snapshot {
   multiplier: number
   // The demand surge this shift runs. Reset installs it. Defaults to schedules.standard.
   schedule: Schedule
+  // When the warehouse rail robot finishes its current fetch. It fetches one pallet at a time.
+  railFreeAt: number
 }
 // One demand surge per shift: `cell` consumes at double rate from `rushAt` for `rushFor` seconds.
 export interface Schedule { rushAt: number, rushFor: number, cell: CellId }
@@ -88,6 +92,8 @@ export interface Result {
 }
 export const tick = 0.25
 export const transferSeconds = 1
+// Seconds the rail robot needs to bring a pallet down from the upper racks.
+export const fetchSeconds = 3
 export const pallet = 4
 export const duration = 180
 export function cycleSeconds(s: Snapshot, c: Cell) {

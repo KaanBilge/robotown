@@ -26,6 +26,7 @@ test('a scripted claim, pickup and delivery restarts a stopped cell', () => {
     { type: 'startDelivery' }
   ])
   const robot = s.robots[2], cell = s.cells[0]
+  robot.palletReadyAt = 0 // the rail robot already has the pallet down
   let rejected = 0
 
   rejected += step(s,planner).length

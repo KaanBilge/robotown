@@ -1,7 +1,7 @@
 import { allowed, traffic } from './lanes.ts'
 export { allowed, oneWay } from './lanes.ts'
 import type { Bonuses, CellId, Event, Robot, Snapshot, Tile } from '../shared/contracts.ts'
-import { talk } from './comms.ts'
+import { talk, peerBonuses, waitingForDock, type Decisions } from './comms.ts'
 
 // Robot autonomy: each robot picks its own job, drives the one-way lanes,
 // keeps clear of other robots and recharges before its battery runs out.
@@ -99,7 +99,10 @@ export function options(s: Snapshot, r: Robot, bonus: Bonuses, open: Iterable<Ce
 // jobs in robot ID order.
 const rank = (r: Robot) => (r.dock !== null ? 0 : r.loaded ? 1 : r.job ? 2 : 3) * 1000 + r.id
 
-export function plan(s: Snapshot, bonus: Bonuses): Event[] {
+export function plan(s: Snapshot, hive: Bonuses): Event[] {
+  // When the Hive is silent, robots rank cells from what their peers reported.
+  const bonus = Object.values(hive).every(b => b === 0) ? peerBonuses(s) : hive
+  const said: Decisions = { paths: new Map(), low: new Set(), yields: new Map() }
   const open = new Set(s.requests)
   for (const r of s.robots) if (r.job) open.delete(r.job)
   const events: Event[] = []
@@ -134,7 +137,9 @@ export function plan(s: Snapshot, bonus: Bonuses): Event[] {
   // last charge, and only move aside for robots heading to a dock.
   const low = new Set(robots.filter(r => !r.job && r.dock === null &&
     options(s, r, bonus, s.cells.map(c => c.id)).length === 0).map(r => r.id))
-  const needy = low.size
+  // Robots that announced last tick that they are waiting for a dock.
+  const needy = waitingForDock(s)
+  for (const id of low) said.low.add(id)
 
   const lowTiles = new Set(robots.filter(r => low.has(r.id)).map(r => key(r.at)))
   // Tiles whose robot has been asked to move along by the robot behind it.
@@ -170,10 +175,11 @@ export function plan(s: Snapshot, bonus: Bonuses): Event[] {
     const detour = route(s, r.at, goal, blocked)
     const path = detour && detour.length <= direct.length + detourSlack ? detour : direct
     const next = path[0]
+    said.paths.set(r.id, path)
     if (!occupied.has(key(next))) { step(r, next); return }
     // Low robots only make way for robots heading to a dock.
     const k = key(next)
-    if (!parked.has(k) && (!lowTiles.has(k) || r.dock !== null)) pushed.add(k)
+    if (!parked.has(k) && (!lowTiles.has(k) || r.dock !== null)) { pushed.add(k); said.yields.set(r.id, next) }
   }
 
   // Move along to make room for the robot behind; if that tile is taken
@@ -197,7 +203,9 @@ export function plan(s: Snapshot, bonus: Bonuses): Event[] {
 
     // The factory completes the handoff once the fork transfer has finished.
     if (cell && !r.loaded && same(r.at, s.map.warehouse)) {
-      events.push({ type: 'startPickup', robot: r.id }); continue
+      // Wait for the rail robot if it is still bringing the pallet down.
+      if (r.palletReadyAt === null || s.time >= r.palletReadyAt - 1e-9) events.push({ type: 'startPickup', robot: r.id })
+      continue
     }
     if (cell && r.loaded && same(r.at, cell.at)) {
       events.push({ type: 'startDelivery', robot: r.id }); continue
@@ -267,5 +275,5 @@ export function plan(s: Snapshot, bonus: Bonuses): Event[] {
     for (const r of asked) moveAlong(r)
   }
   // Broadcast what was decided (see comms.ts).
-  return [...events, ...talk(s, events)]
+  return [...events, ...talk(s, events, said)]
 }

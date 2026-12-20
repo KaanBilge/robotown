@@ -11,7 +11,7 @@ Legend: ✅ in code · 🟡 visual only in the 3D scene · ⬜ proposed, not bui
 | Role | Carries one pallet from the warehouse to a cell | Brings pallets down from upper rack levels to the warehouse pickup tile |
 | Count | 6 ✅ | 1 shared gantry over the pickup tile 🟡; concept has one per rack ⬜ |
 | Moves on | Lane tiles of the 13 × 9 grid, one tile at a time ✅ | Fixed rail above the racks (x along the rack, z lift) 🟡 |
-| Decides | Its own job, route and charging ✅ | Nothing: it serves the floor robots' claims in order ⬜ |
+| Decides | Its own job, route and charging ✅ | Nothing: it fetches pallets one at a time, in the order it hears claims ✅ |
 
 **Recommendation:** keep the rail robot as a timed service in the factory, not a separate planner. Section 6 describes it.
 
@@ -55,11 +55,11 @@ Legend: ✅ in code · 🟡 visual only in the 3D scene · ⬜ proposed, not bui
 
 | Message | Sent when | Receivers use it to | Status |
 |---|---|---|---|
-| `claim {cell}` | A robot takes a job | Skip that cell; the rail robot starts fetching that colour early | ✅ sent; ⬜ rail use |
-| `path {next 3 tiles}` | Every move | Avoid planning into those tiles | ⬜ |
-| `low {battery}` | No safe job is left | Charging robots release a dock at 60 or more | ⬜ (today read from the snapshot) |
-| `yield {tile}` | Blocked by a robot in front | That robot moves along its lane | ⬜ (today implicit) |
-| `seen {cell, stock}` | Passing or serving a cell while the Hive is disconnected | Peer-mode urgency bonus instead of the Hive's | ⬜ key demo feature |
+| `claim {cell}` | A robot takes a job | Skip that cell; the rail robot starts fetching that pallet early | ✅ |
+| `path {next 3 tiles}` | Every move | Shown in the view; not yet used for planning | ✅ sent |
+| `low {battery}` | No safe job is left | Charging robots release a dock at 60 or more | ✅ |
+| `yield {tile}` | Blocked by a robot in front | That robot moves along its lane | ✅ sent |
+| `seen {cell, stock}` | A cell within 2 tiles has 2 crates or fewer | Peer urgency bonus while the Hive is silent | ✅ (no measurable effect yet) |
 
 ## 5. Collision and right-of-way ✅
 
@@ -74,9 +74,9 @@ Legend: ✅ in code · 🟡 visual only in the 3D scene · ⬜ proposed, not bui
 ## 6. Handoff protocol
 
 **Rail robot → floor robot (warehouse pickup tile)**
-1. The floor robot broadcasts `claim {cell}`. ⬜ The rail robot starts fetching that colour from the upper rack: about 3 s (move along the rail, lower about 0.5 m/s, place on the pickup slot).
+1. The floor robot broadcasts `claim {cell}`. The rail robot starts fetching that pallet from the upper rack: 3 s each, one at a time (`fetchSeconds`). ✅
 2. The floor robot arrives at the pickup tile and sends `startPickup`. ✅
-3. If the pallet is ready, the 1 s transfer starts. Otherwise the robot waits for the remaining fetch time. ⬜
+3. If the pallet is ready, the 1 s transfer starts. Otherwise the robot waits for the remaining fetch time. ✅
 4. `pickup` completes, and the robot is loaded. ✅
 
 Announcing claims early hides the fetch time. That gives communication a measurable effect.
@@ -92,7 +92,7 @@ Announcing claims early hides the fetch time. That gives communication a measura
 | Lost claim or tile | The factory rejects the event with a reason; the robot retries next tick | ✅ PR #3 |
 | Battery low | Move guard plus queueing for a dock; batteries never reach 0 (200 random shifts tested) | ✅ |
 | All docks busy | Wait before the dock; a charger at 60 or more leaves | ✅ |
-| Rail robot busy or slow | The floor robot waits at the pickup tile | ⬜ |
+| Rail robot busy or slow | The floor robot waits at the pickup tile | ✅ |
 | Robot breakdown (demo button) | Robot stops and broadcasts `low 0`; its job reopens; others route around it | ⬜ optional |
 
 ## 8. Other parameters to freeze before the final comparison
@@ -103,3 +103,13 @@ Announcing claims early hides the fetch time. That gives communication a measura
 - RL: bandit over multiplier 0, 1 or 2; train on `training`, report on `evaluation`; label the policy Rule-based or Learned. ✅ skeleton
 - Metrics: shortage cell-seconds, units, deliveries, rejected events. ✅
 - Freeze the speeds, battery and cycle times by 17:25 so the comparison is fair.
+
+## 9. Measured effect of communication (standard shift, 6 robots)
+
+| Messages | Independent (shortage cell-s / units) | Hive |
+|---|---|---|
+| No claim broadcasts (rail starts fetching when the robot arrives) | 395.75 / 93 | 429.75 / 92 |
+| Claim broadcasts (rail prefetches) | 330.75 / 104 | 301.25 / 107 |
+| Plus peer `seen` reports | 330.75 / 104 | 301.25 / 107 |
+
+Broadcasting claims cuts shortage by 16% for independent robots and 30% with the Hive. Peer `seen` reports don't change any result yet: robots rarely choose between several open jobs at once.
