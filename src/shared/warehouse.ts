@@ -39,12 +39,12 @@ export interface Rack {
   rail: number
   /** Hand-off PAD tile at the south end of the rail. */
   pad: Tile
-  /** Lane tile where a red robot stands to use the PAD. */
+  /** Spur tile where a red robot stands to use the PAD. */
   padService: Tile
 }
 
 export interface Zone {
-  /** Lane tile a red robot stands on to be served. */
+  /** Spur tile a red robot stands on to be served. */
   service: Tile
   /** Footprint for drawing: top-left tile and size in tiles. */
   area: { at: Tile, size: Tile }
@@ -54,17 +54,22 @@ export interface WarehouseMap {
   width: number
   height: number
   /**
-   * Two-way lanes, keep right. A tile may hold two robots when they travel in
-   * opposite directions (each on its own right-hand half); otherwise one.
+   * Every drivable tile. Lanes are two-way, keep right. Two robots may share a
+   * lane tile only when they travel in opposite directions and both go straight
+   * on. A robot that turns, or enters or leaves a spur, needs the tile to itself.
+   * Spurs (PAD, pile and ship service tiles, ports, parking) hold one robot and
+   * are destinations only: never route through them.
    */
   lanes: Tile[]
   racks: Rack[]
-  /** Truck door: inbound boxes arrive here and move to the pile. */
-  delivery: Zone
+  /** Truck door: inbound boxes move straight to the pile, with no robot. */
+  delivery: Pick<Zone, 'area'>
   /** Inventory pile: boxes waiting for a red robot. */
   pile: Zone
   /** Four charging ports, one robot each. */
   ports: Tile[]
+  /** Bays for robots without a job, one each, so they never block a lane. */
+  parking: Tile[]
   /** Pack / ship: outbound boxes leave here. */
   ship: Zone
 }
