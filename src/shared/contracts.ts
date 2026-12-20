@@ -22,6 +22,8 @@ export interface Robot {
   loaded: boolean
   dock: number | null
   travelRemaining: number
+  // Seconds by which the last move finished before its tick ended. Spent by a move on the next tick.
+  travelCredit: number
 }
 export interface Snapshot {
   time: number

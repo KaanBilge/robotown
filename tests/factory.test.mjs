@@ -39,12 +39,28 @@ test('a scripted claim, pickup and delivery restarts a stopped cell', () => {
   assert.equal(s.metrics.deliveries,1)
   assert.ok(s.requests.includes('A'))
 
-  // Four empty tiles, a 1 s pickup, four loaded tiles and a 1 s unload.
+  // One tick to claim, 4 s empty, a tick to start the 1 s pickup, four loaded tiles in
+  // 22 ticks (5.33 s rounded up to the tick) and a 1 s unload.
   const stopped = s.metrics.shortage
-  assert.ok(stopped > 11.5 && stopped < 13, `A was stopped for ${stopped}s`)
+  assert.equal(stopped,0.25 + 4 + 1.25 + 5.5 + 1)
   for (let i=0;i<8;i++) step(s,planner)
   assert.equal(s.metrics.shortage,stopped)
   assert.ok(cell.progress > 0)
+})
+
+test('a loaded robot averages 0.75 tiles per second and an empty one 1', () => {
+  for (const [loaded, seconds, battery] of [[true,4,94],[false,3,97]]) {
+    const s = sample()
+    const robot = s.robots[2]
+    Object.assign(robot,{ at: [6,0], from: [6,0], loaded })
+    const planner = script(3,moves([[5,0],[4,0],[3,0]]))
+    do step(s,planner)
+    while (robot.travelRemaining > 0 || String(robot.at) !== '3,0')
+    assert.equal(s.time,seconds)
+    assert.equal(robot.battery,battery)
+    step(s,planner)
+    assert.equal(robot.travelCredit,0)
+  }
 })
 
 test('illegal events are rejected with a reason and change nothing', () => {
