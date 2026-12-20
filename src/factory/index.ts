@@ -4,7 +4,11 @@ import { priorities, shortageDelta } from '../hive/index.ts'
 import { plan } from '../robots/index.ts'
 
 export function command(s: Snapshot, action: Command) {
-  if (action.type === 'reset') Object.assign(s, sample(action.mode))
+  if (action.type === 'reset') {
+    Object.assign(s, sample(action.mode))
+    if (action.policy) s.policy = action.policy
+    if (action.multiplier !== undefined) s.multiplier = action.multiplier
+  }
   if (action.type === 'disconnect') s.mode = 'independent'
   if (action.type === 'rush') s.rushUntil = s.time + 45
 }
@@ -40,6 +44,7 @@ export function apply(s: Snapshot, events: Event[]) {
       case 'reserveDock': r.dock = e.index; break
       case 'releaseDock': r.dock = null; break
       case 'charge': r.battery = Math.min(100,r.battery + 10*tick); break
+      case 'say': s.messages.push({ ...e.message, from: r.id }); break
     }
     requests(s)
   }
@@ -48,6 +53,9 @@ export function apply(s: Snapshot, events: Event[]) {
 export function step(s: Snapshot) {
   if (s.time >= duration) return
   if (s.time === 60) command(s,{type:'rush'})
+  // TODO(Person 4): take the rush time and length from a demand schedule, so
+  // Person 3 can train on one schedule and evaluate on another.
+  s.messages = []
   apply(s, plan(s, priorities(s)))
   s.metrics.shortage += shortageDelta(s)
   for (const c of s.cells) {

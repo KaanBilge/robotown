@@ -1,4 +1,5 @@
 import type { Bonuses, CellId, Event, Robot, Snapshot, Tile } from '../shared/contracts.ts'
+import { talk } from './comms.ts'
 
 // Robot autonomy: each robot picks its own job, drives the one-way lanes,
 // keeps clear of other robots and recharges before its battery runs out.
@@ -282,5 +283,6 @@ export function plan(s: Snapshot, bonus: Bonuses): Event[] {
     if (!asked.length) break
     for (const r of asked) moveAlong(r)
   }
-  return events
+  // Broadcast what was decided (see comms.ts).
+  return [...events, ...talk(s, events)]
 }

@@ -17,6 +17,7 @@ export function sample(mode: Mode = 'hive'): Snapshot {
       id, at: [id*2,4], battery: 100, job: null, loaded: false,
       dock: null, travelRemaining: 0
     })),
-    requests: [...ids], metrics: { shortage: 0, units: 0 }
+    requests: [...ids], metrics: { shortage: 0, units: 0 },
+    messages: [], policy: 'Rule-based', multiplier: 1
   }
 }
