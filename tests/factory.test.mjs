@@ -3,73 +3,85 @@ import assert from 'node:assert/strict'
 import { sample } from '../src/shared/fixture.ts'
 import { apply, runShift, step } from '../src/factory/index.ts'
 
-// Feeds one scripted event per tick to a single robot, waiting out its travel time.
+// Feeds one scripted event per tick to a single robot, waiting out travel and transfers.
 function script(robot, events) {
   const queue = events.map(e => ({ robot, ...e }))
   return s => {
     const r = s.robots.find(r => r.id === robot)
-    return queue.length && r.travelRemaining === 0 ? [queue.shift()] : []
+    return queue.length && r.travelRemaining === 0 && !r.busy ? [queue.shift()] : []
   }
 }
 const moves = tiles => tiles.map(to => ({ type: 'move', to }))
 
 test('a scripted claim, pickup and delivery restarts a stopped cell', () => {
   const s = sample('independent')
-  s.cells[4].stock = 0
+  s.cells[0].stock = 0
   const planner = script(3, [
-    { type: 'claim', cell: 'E' },
+    { type: 'claim', cell: 'A' },
     ...moves([[6,3],[6,2],[6,1],[6,0]]),
-    { type: 'pickup' },
-    ...moves([[6,1],[6,2],[6,3],[6,4],[5,4]]),
-    { type: 'deliver' }
+    { type: 'startPickup' },
+    ...moves([[5,0],[4,0],[3,0],[2,0]]),
+    { type: 'startDelivery' }
   ])
-  const robot = s.robots[2], cell = s.cells[4]
+  const robot = s.robots[2], cell = s.cells[0]
   let rejected = 0
 
   rejected += step(s,planner).length
-  assert.equal(robot.job,'E')
-  assert.ok(!s.requests.includes('E'))
+  assert.equal(robot.job,'A')
+  assert.ok(!s.requests.includes('A'))
 
   while (cell.stock === 0 && s.time < 30) rejected += step(s,planner).length
   assert.equal(rejected,0)
   assert.equal(robot.job,null)
   assert.equal(robot.loaded,false)
-  assert.deepEqual(robot.at,[5,4])
-  assert.equal(robot.battery,100 - 4 - 2*5)
-  assert.ok(s.requests.includes('E'))
+  assert.deepEqual(robot.at,[2,0])
+  assert.equal(robot.battery,100 - 4 - 2*4)
+  assert.equal(s.metrics.deliveries,1)
+  assert.ok(s.requests.includes('A'))
 
-  // Four empty tiles at 1 s each, then five loaded tiles at 1.5 s each on a 0.25 s tick.
+  // Four empty tiles, a 1 s pickup, four loaded tiles and a 1 s unload.
   const stopped = s.metrics.shortage
-  assert.ok(stopped > 11 && stopped < 13, `E was stopped for ${stopped}s`)
+  assert.ok(stopped > 11.5 && stopped < 13, `A was stopped for ${stopped}s`)
   for (let i=0;i<8;i++) step(s,planner)
   assert.equal(s.metrics.shortage,stopped)
   assert.ok(cell.progress > 0)
 })
 
 test('illegal events are rejected with a reason and change nothing', () => {
+  const set = (robot, values) => s => { Object.assign(s.robots[robot-1],values) }
   const cases = [
     ['unknown robot', s => {}, { type: 'pickup', robot: 9 }],
-    ['robot already has a job', s => { s.robots[0].job = 'A' }, { type: 'claim', robot: 1, cell: 'B' }],
+    ['still travelling', set(1,{ travelRemaining: 0.5 }), { type: 'claim', robot: 1, cell: 'B' }],
+    ['transfer in progress', set(1,{ busy: 'pickup', busyFor: 0.5 }), { type: 'move', robot: 1, to: [3,4] }],
+    ['transfer in progress', set(1,{ busy: 'pickup', busyFor: 0.5 }), { type: 'pickup', robot: 1 }],
+    ['robot already has a job', set(1,{ job: 'A' }), { type: 'claim', robot: 1, cell: 'B' }],
+    ['robot holds a dock', set(1,{ dock: 0 }), { type: 'claim', robot: 1, cell: 'B' }],
     ['request is not open', s => { s.requests = ['A'] }, { type: 'claim', robot: 1, cell: 'B' }],
-    ['still travelling', s => { s.robots[0].travelRemaining = 0.5 }, { type: 'move', robot: 1, to: [3,4] }],
-    ['not an adjacent tile', s => {}, { type: 'move', robot: 1, to: [4,4] }],
-    ['not an adjacent tile', s => {}, { type: 'move', robot: 1, to: [2,4] }],
-    ['not a lane tile', s => {}, { type: 'move', robot: 1, to: [2,3] }],
-    ['tile occupied', s => { s.robots[1].at = [3,4] }, { type: 'move', robot: 1, to: [3,4] }],
-    ['battery too low', s => { Object.assign(s.robots[0],{ battery: 1, loaded: true }) }, { type: 'move', robot: 1, to: [3,4] }],
-    ['no claimed job', s => { s.robots[0].at = [6,0] }, { type: 'pickup', robot: 1 }],
-    ['not at the warehouse', s => { s.robots[0].job = 'A' }, { type: 'pickup', robot: 1 }],
-    ['already loaded', s => { Object.assign(s.robots[0],{ job: 'A', loaded: true, at: [6,0] }) }, { type: 'pickup', robot: 1 }],
-    ['no claimed job', s => { s.robots[0].loaded = true }, { type: 'deliver', robot: 1 }],
-    ['not loaded', s => { Object.assign(s.robots[0],{ job: 'D' }) }, { type: 'deliver', robot: 1 }],
-    ['not at the cell', s => { Object.assign(s.robots[0],{ job: 'A', loaded: true }) }, { type: 'deliver', robot: 1 }],
-    ['cell has no free slot', s => { s.cells[3].stock = 5; Object.assign(s.robots[0],{ job: 'D', loaded: true }) }, { type: 'deliver', robot: 1 }],
+    ['not the next tile along a lane', s => {}, { type: 'move', robot: 1, to: [4,4] }],
+    ['not the next tile along a lane', s => {}, { type: 'move', robot: 1, to: [2,4] }],
+    ['not the next tile along a lane', s => {}, { type: 'move', robot: 1, to: [2,3] }],
+    ['not the next tile along a lane', s => {}, { type: 'move', robot: 1, to: [1,4] }],
+    ['tile occupied', set(2,{ at: [3,4] }), { type: 'move', robot: 1, to: [3,4] }],
+    ['tile occupied', set(2,{ from: [3,4], travelRemaining: 0.5 }), { type: 'move', robot: 1, to: [3,4] }],
+    ['battery too low', set(1,{ battery: 1, loaded: true }), { type: 'move', robot: 1, to: [3,4] }],
+    ['no claimed job', set(1,{ at: [6,0] }), { type: 'pickup', robot: 1 }],
+    ['not at the warehouse', set(1,{ job: 'A' }), { type: 'pickup', robot: 1 }],
+    ['not at the warehouse', set(1,{ job: 'A' }), { type: 'startPickup', robot: 1 }],
+    ['already loaded', set(1,{ job: 'A', loaded: true, at: [6,0] }), { type: 'pickup', robot: 1 }],
+    ['no claimed job', set(1,{ loaded: true }), { type: 'deliver', robot: 1 }],
+    ['not loaded', set(1,{ job: 'D' }), { type: 'deliver', robot: 1 }],
+    ['not at the cell', set(1,{ job: 'A', loaded: true }), { type: 'deliver', robot: 1 }],
+    ['not at the cell', set(1,{ job: 'A', loaded: true }), { type: 'startDelivery', robot: 1 }],
+    ['cell has no free slot', s => { s.cells[3].stock = 5; set(1,{ job: 'D', loaded: true })(s) }, { type: 'deliver', robot: 1 }],
+    ['robot has a job', set(1,{ job: 'A' }), { type: 'reserveDock', robot: 1, index: 0 }],
     ['unknown dock', s => {}, { type: 'reserveDock', robot: 1, index: 2 }],
-    ['dock taken', s => { s.robots[1].dock = 0 }, { type: 'reserveDock', robot: 1, index: 0 }],
-    ['robot already holds a dock', s => { s.robots[0].dock = 1 }, { type: 'reserveDock', robot: 1, index: 0 }],
+    ['dock taken', set(2,{ dock: 0 }), { type: 'reserveDock', robot: 1, index: 0 }],
+    ['robot already holds a dock', set(1,{ dock: 1 }), { type: 'reserveDock', robot: 1, index: 0 }],
     ['no dock reserved', s => {}, { type: 'releaseDock', robot: 1 }],
+    ['not at the reserved dock', set(1,{ dock: 0 }), { type: 'releaseDock', robot: 1 }],
+    ['not fully charged', set(1,{ dock: 0, at: [2,8], battery: 50 }), { type: 'releaseDock', robot: 1 }],
     ['no dock reserved', s => {}, { type: 'charge', robot: 1 }],
-    ['not at the reserved dock', s => { s.robots[0].dock = 0 }, { type: 'charge', robot: 1 }]
+    ['not at the reserved dock', set(1,{ dock: 0 }), { type: 'charge', robot: 1 }]
   ]
   for (const [reason, arrange, event] of cases) {
     const s = sample()
@@ -80,19 +92,23 @@ test('illegal events are rejected with a reason and change nothing', () => {
   }
 })
 
-test('robots cannot swap tiles but can follow into a tile vacated this tick', () => {
+test('a tile stays occupied until the robot on it has finished leaving', () => {
   const s = sample()
-  s.robots[1].at = [3,4]
-  const swap = apply(s,[{ type: 'move', robot: 1, to: [3,4] },{ type: 'move', robot: 2, to: [2,4] }])
-  assert.deepEqual(swap.map(r => r.reason),['tile occupied','tile occupied'])
-  // Events apply in order, so the follower is refused until the leader has moved.
-  const early = apply(s,[{ type: 'move', robot: 1, to: [3,4] },{ type: 'move', robot: 2, to: [4,4] }])
-  assert.deepEqual(early.map(r => r.reason),['tile occupied'])
-  assert.deepEqual(apply(s,[{ type: 'move', robot: 1, to: [3,4] }]),[])
-  assert.deepEqual(s.robots.map(r => r.at),[[3,4],[4,4],[6,4],[8,4]])
+  const [first, second] = s.robots
+  second.at = second.from = [3,4]
+  const follow = { type: 'move', robot: 1, to: [3,4] }
+  const reasons = events => apply(s,events).map(r => r.reason)
+  assert.deepEqual(reasons([follow,{ type: 'move', robot: 2, to: [2,4] }]),
+    ['tile occupied','not the next tile along a lane'])
+  assert.deepEqual(reasons([{ type: 'move', robot: 2, to: [4,4] },follow]),['tile occupied'])
+  assert.deepEqual(reasons([follow]),['tile occupied'])
+  second.travelRemaining = 0
+  assert.deepEqual(reasons([follow]),[])
+  assert.deepEqual(first.at,[3,4])
+  assert.deepEqual(first.from,[2,4])
 })
 
-test('a robot reserves a dock, charges there and releases it', () => {
+test('a robot reserves a dock, charges there and releases it once full', () => {
   const s = sample()
   Object.assign(s.robots[0],{ at: [2,8], battery: 40 })
   assert.deepEqual(apply(s,[
@@ -101,13 +117,13 @@ test('a robot reserves a dock, charges there and releases it', () => {
     { type: 'reserveDock', robot: 2, index: 0 },
     { type: 'reserveDock', robot: 2, index: 1 },
     { type: 'releaseDock', robot: 1 }
-  ]).map(r => r.reason),['dock taken'])
+  ]).map(r => r.reason),['dock taken','not fully charged'])
   assert.equal(s.robots[0].battery,42.5)
-  assert.equal(s.robots[0].dock,null)
   assert.equal(s.robots[1].dock,1)
   s.robots[0].battery = 99
-  apply(s,[{ type: 'reserveDock', robot: 1, index: 0 },{ type: 'charge', robot: 1 }])
+  assert.deepEqual(apply(s,[{ type: 'charge', robot: 1 },{ type: 'releaseDock', robot: 1 }]),[])
   assert.equal(s.robots[0].battery,100)
+  assert.equal(s.robots[0].dock,null)
 })
 
 test('a headless shift runs all 720 ticks and repeats exactly', () => {
@@ -115,11 +131,15 @@ test('a headless shift runs all 720 ticks and repeats exactly', () => {
   const first = runShift('independent',idle)
   assert.deepEqual(first,runShift('independent',idle))
   // Unsupplied cells finish their 24 starting crates, then stop at 20, 28, 36, 24, 32 and 40 s.
-  assert.deepEqual(first,{ mode: 'independent', shortage: 900, units: 24, rejected: 0 })
+  assert.deepEqual(first,{ mode: 'independent', shortage: 900, units: 24, deliveries: 0, rejected: 0 })
 
   const starved = runShift('independent',{ ...idle, setup: s => { s.cells[5].stock = 0 } })
-  assert.deepEqual(starved,{ mode: 'independent', shortage: 940, units: 20, rejected: 0 })
+  assert.deepEqual(starved,{ mode: 'independent', shortage: 940, units: 20, deliveries: 0, rejected: 0 })
 
-  for (const mode of ['independent','hive'])
-    assert.deepEqual(runShift(mode),runShift(mode))
+  for (const mode of ['independent','hive']) {
+    const result = runShift(mode)
+    assert.deepEqual(result,runShift(mode))
+    assert.ok(result.deliveries > 0)
+    assert.ok(result.shortage < first.shortage)
+  }
 })

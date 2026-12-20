@@ -11,9 +11,11 @@ npm run dev
 
 Open the local URL printed by Vite. Run `npm test` and `npm run build` before merging.
 
-**Starter status** — Press Run to see claims, consumption and shortage counters. Movement, charging decisions, automatic deliveries, isometric rendering and saved comparisons are still team tasks. Preview totals cannot establish a winner.
+**Run a shift** — Choose Hive or Independent, then press Run. Switching modes resets the floor. Select a robot to see its job and route, or a cell to see its request and cycle time. Drag to pan, use + and − to zoom, and press the percentage to recenter.
 
-**Stack** — Strict TypeScript, Vite, HTML/CSS controls, Canvas 2D for the planned isometric floor, and Node's built-in test runner. A single browser process keeps deployment simple. Pure simulation modules also run headlessly in Node for evaluation. No server, database or Python environment is required.
+**Shift comparison** keeps the latest completed standard run for each mode until you reload. Manual rushes and Hive disconnects are separate demos. The scheduled rush at 01:00 runs in both modes.
+
+**Stack** — Strict TypeScript, Vite, HTML/CSS controls, Canvas 2D for the isometric floor, and Node's built-in test runner. A single browser process keeps deployment simple. Pure simulation modules also run headlessly in Node for evaluation. No server, database or Python environment is required.
 
 **[Pick your role and first use case](docs/team.md)** · [Shared types](src/shared/contracts.ts) · [Sample factory](src/shared/fixture.ts) · [Executable examples](tests/contracts.test.mjs)
 
@@ -48,6 +50,8 @@ These are starting values for the demo. Tune travel and consumption together bef
 | Hive disconnected | Set bonuses to zero. Finish claimed jobs and choose future trips independently. |
 
 Use the same navigation, battery rules and reservations in every mode. Resolve simultaneous claims in robot ID order and retry after a failed claim. Reserve the next tile before moving and yield when occupied. Use one-way aisles to limit deadlocks.
+
+On this floor, robots leave the central junction along the spine, head outward along the warehouse or charging row, then return via the outside aisles. Dispatch uses shortest paths along these arrows. Robots share the approach to the chargers and reserve a dock at the fork, so a robot waiting for a reservation cannot block the ones behind it from reaching their reserved docks.
 
 ### Intelligence milestone
 

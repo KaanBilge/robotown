@@ -42,20 +42,23 @@ If charging is unfinished, use the same generous battery budget for both demo ru
 
 The factory checks every event and applies them in the order given. An illegal event changes nothing. `apply` and `step` return each one as `{ event, reason }`, and the browser logs them to the console. Retry on a later tick.
 
+Every event is refused while the robot is travelling or in the middle of a transfer.
+
 | Event | Accepted when |
 |---|---|
-| claim | The robot has no job and the cell's request is open. |
-| move | Travel has expired, the target is a cardinally adjacent lane tile with no robot on it, and the battery covers the cost of 1 empty or 2 loaded. |
-| pickup | Travel has expired and the robot has a job, is unloaded and stands on the warehouse tile. |
-| deliver | Travel has expired and the robot is loaded, stands on its job's cell tile and the cell holds at most four crates. |
-| reserveDock | The index exists, no robot holds that dock and this robot holds none. |
-| charge | Travel has expired and the robot stands on the dock it reserved. |
-| releaseDock | The robot holds a dock. |
+| claim | The robot has no job and no dock, and the cell's request is open. |
+| move | The target is the next tile along a one-way lane, no robot occupies it, and the battery covers the cost of 1 empty or 2 loaded. |
+| startPickup | The robot has a job, is unloaded and stands on the warehouse tile. The load arrives after `transferSeconds`. |
+| startDelivery | The robot is loaded, stands on its job's cell tile and the cell holds at most four crates. The stock arrives after `transferSeconds`. |
+| pickup, deliver | Same conditions as the start events, applied at once. The factory emits these itself when a transfer finishes. Scripts may use them directly. |
+| reserveDock | The robot has no job and no dock, the index exists and no robot holds that dock. |
+| charge | The robot stands on the dock it reserved. |
+| releaseDock | The robot stands on the dock it reserved and the battery is at 100. |
 
-A tile counts as occupied from the tick a robot starts moving onto it, and free from the tick its robot starts moving off. Two robots can never swap. A follower can enter a tile in the same tick only if the leader's move comes earlier in the event list.
+A tile is occupied for the whole tick by any robot that starts the tick on it, and stays occupied until a robot leaving it has finished travelling. A follower can therefore enter only after the leader arrives at its next tile.
 
 ### Headless runs
 
-`step(s, planner?)` advances one tick. `runShift(mode, { setup?, planner? })` from [the factory](../src/factory/index.ts) runs all 720 ticks on a fresh sample and returns `{ mode, shortage, units, rejected }`. Use `setup` to edit the starting state for a fixture variant. Use `planner` to replace dispatch, for example with scripted events. The rush at second 60 always applies.
+`step(s, planner?)` advances one tick. `runShift(mode, { setup?, planner? })` from [the factory](../src/factory/index.ts) runs all 720 ticks on a fresh sample and returns `{ mode, shortage, units, deliveries, rejected }`. Use `setup` to edit the starting state for a fixture variant. Use `planner` to replace dispatch, for example with scripted events. The rush at second 60 always applies.
 
 Coordinates are integer [x,y] tiles from the top left. Station positions are service tiles on the lanes. Draw buildings beside those tiles. Move one cardinal tile when travelRemaining is zero and wait for it to expire before another move or service event. Robot IDs start at 1. Dock indices start at 0. Cell progress is the fraction of one cycle completed. Stock counts crates. A pallet holds four crates and capacity is eight per cell.

@@ -1,7 +1,8 @@
-import { cycleSeconds, duration, pallet, tick, type Command, type Event, type Mode, type Rejection, type Result, type Snapshot, type Tile } from '../shared/contracts.ts'
+import { cycleSeconds, duration, pallet, tick, transferSeconds, type Command, type Event, type Mode, type Rejection, type Result, type Snapshot } from '../shared/contracts.ts'
 import { sample } from '../shared/fixture.ts'
 import { priorities, shortageDelta } from '../hive/index.ts'
 import { plan } from '../robots/index.ts'
+import { sameTile, traffic } from '../robots/lanes.ts'
 
 export type Planner = (s: Snapshot) => Event[]
 const dispatch: Planner = s => plan(s, priorities(s))
@@ -17,64 +18,82 @@ function requests(s: Snapshot) {
     !s.robots.some(r => r.job === c.id)).map(c => c.id)
 }
 
-const same = (a: Tile, b: Tile) => a[0] === b[0] && a[1] === b[1]
-
 // Applies one event, or returns the rule it breaks and leaves the state untouched.
-function perform(s: Snapshot, e: Event): string | null {
+// A load stays with its source until the final tick of the fork transfer.
+// Pickup/deliver remain the atomic handoffs for scripted factory events.
+function perform(s: Snapshot, e: Event, occupied: Set<string>): string | null {
   const r = s.robots.find(r => r.id === e.robot)
   if (!r) return 'unknown robot'
-  const travelling = r.travelRemaining > 1e-9
+  if (r.travelRemaining > 0) return 'still travelling'
+  if (r.busy && (e.type !== r.busy || r.busyFor > 0)) return 'transfer in progress'
+  const cell = s.cells.find(c => c.id === r.job)
   switch (e.type) {
     case 'claim':
       if (r.job) return 'robot already has a job'
-      if (!s.requests.includes(e.cell)) return 'request is not open'
+      if (r.dock !== null) return 'robot holds a dock'
+      if (!s.requests.includes(e.cell) ||
+          !s.cells.some(c => c.id === e.cell && c.stock <= pallet) ||
+          s.robots.some(other => other.job === e.cell)) return 'request is not open'
       r.job = e.cell
       return null
     case 'move': {
       const cost = r.loaded ? 2 : 1
-      if (travelling) return 'still travelling'
-      if (Math.abs(e.to[0]-r.at[0]) + Math.abs(e.to[1]-r.at[1]) !== 1) return 'not an adjacent tile'
-      if (!s.map.lanes.some(t => same(t,e.to))) return 'not a lane tile'
-      if (s.robots.some(o => o !== r && same(o.at,e.to))) return 'tile occupied'
+      if (traffic(s.map).route(r.at,e.to)?.length !== 1) return 'not the next tile along a lane'
+      if (occupied.has(String(e.to))) return 'tile occupied'
       if (r.battery < cost) return 'battery too low'
-      r.at = [e.to[0],e.to[1]]
+      occupied.add(String(e.to))
+      r.from = r.at
+      r.at = e.to
       r.battery -= cost
-      r.travelRemaining += 1 / (r.loaded ? 0.75 : 1)
+      r.travelRemaining = 1 / (r.loaded ? 0.75 : 1)
       return null
     }
+    case 'startPickup':
     case 'pickup':
-      if (travelling) return 'still travelling'
-      if (!r.job) return 'no claimed job'
+      if (!cell) return 'no claimed job'
       if (r.loaded) return 'already loaded'
-      if (!same(r.at,s.map.warehouse)) return 'not at the warehouse'
-      r.loaded = true
+      if (!sameTile(r.at,s.map.warehouse)) return 'not at the warehouse'
+      if (e.type === 'startPickup') {
+        r.busy = 'pickup'
+        r.busyFor = transferSeconds
+      } else {
+        r.loaded = true
+        r.busy = null
+      }
       return null
-    case 'deliver': {
-      const c = s.cells.find(c => c.id === r.job)
-      if (travelling) return 'still travelling'
-      if (!c) return 'no claimed job'
+    case 'startDelivery':
+    case 'deliver':
+      if (!cell) return 'no claimed job'
       if (!r.loaded) return 'not loaded'
-      if (!same(r.at,c.at)) return 'not at the cell'
-      if (c.stock > pallet) return 'cell has no free slot'
-      c.stock += pallet
-      r.loaded = false
-      r.job = null
+      if (!sameTile(r.at,cell.at)) return 'not at the cell'
+      if (cell.stock > pallet) return 'cell has no free slot'
+      if (e.type === 'startDelivery') {
+        r.busy = 'deliver'
+        r.busyFor = transferSeconds
+      } else {
+        cell.stock += pallet
+        s.metrics.deliveries++
+        r.loaded = false
+        r.job = null
+        r.busy = null
+      }
       return null
-    }
     case 'reserveDock':
-      if (!s.map.docks[e.index]) return 'unknown dock'
+      if (r.job) return 'robot has a job'
       if (r.dock !== null) return 'robot already holds a dock'
-      if (s.robots.some(o => o.dock === e.index)) return 'dock taken'
+      if (!s.map.docks[e.index]) return 'unknown dock'
+      if (s.robots.some(other => other.dock === e.index)) return 'dock taken'
       r.dock = e.index
       return null
     case 'releaseDock':
       if (r.dock === null) return 'no dock reserved'
+      if (!sameTile(r.at,s.map.docks[r.dock])) return 'not at the reserved dock'
+      if (r.battery !== 100) return 'not fully charged'
       r.dock = null
       return null
     case 'charge':
-      if (travelling) return 'still travelling'
       if (r.dock === null) return 'no dock reserved'
-      if (!same(r.at,s.map.docks[r.dock])) return 'not at the reserved dock'
+      if (!sameTile(r.at,s.map.docks[r.dock])) return 'not at the reserved dock'
       r.battery = Math.min(100,r.battery + 10*tick)
       return null
   }
@@ -82,10 +101,13 @@ function perform(s: Snapshot, e: Event): string | null {
 
 // Applies the planner's ordered events once per tick. Illegal events are skipped and
 // returned with a reason, so a robot that loses a claim or a tile can retry next tick.
+// Every tile a robot starts the tick on, or is still leaving, stays occupied all tick.
 export function apply(s: Snapshot, events: Event[]): Rejection[] {
+  const occupied = new Set(s.robots.map(r => String(r.at)))
+  for (const r of s.robots) if (r.travelRemaining > 0) occupied.add(String(r.from))
   const rejected: Rejection[] = []
   for (const event of events) {
-    const reason = perform(s,event)
+    const reason = perform(s,event,occupied)
     if (reason) rejected.push({ event, reason })
     else requests(s)
   }
@@ -96,7 +118,13 @@ export function apply(s: Snapshot, events: Event[]): Rejection[] {
 export function step(s: Snapshot, planner: Planner = dispatch): Rejection[] {
   if (s.time >= duration) return []
   if (s.time === 60) command(s,{type:'rush'})
-  const rejected = apply(s, planner(s))
+  const events = [...planner(s)]
+  for (const r of s.robots) {
+    if (!r.busy) continue
+    r.busyFor = Math.max(0,r.busyFor-tick)
+    if (!r.busyFor) events.push({ type: r.busy, robot: r.id })
+  }
+  const rejected = apply(s,events)
   s.metrics.shortage += shortageDelta(s)
   for (const c of s.cells) {
     if (!c.stock) continue
@@ -120,5 +148,5 @@ export function runShift(mode: Mode, options: { setup?: (s: Snapshot) => void, p
   options.setup?.(s)
   let rejected = 0
   while (s.time < duration) rejected += step(s,options.planner).length
-  return { mode, shortage: s.metrics.shortage, units: s.metrics.units, rejected }
+  return { mode, ...s.metrics, rejected }
 }
