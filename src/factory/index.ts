@@ -45,8 +45,7 @@ function perform(s: Snapshot, e: Event, occupied: Set<string>): string | null {
       r.from = r.at
       r.at = e.to
       r.battery -= cost
-      r.travelRemaining = 1 / (r.loaded ? 0.75 : 1) - r.travelCredit
-      r.travelCredit = 0
+      r.travelRemaining = 1 / (r.loaded ? 0.75 : 1)
       return null
     }
     case 'startPickup':
@@ -137,13 +136,9 @@ export function step(s: Snapshot, planner: Planner = dispatch): Rejection[] {
       s.metrics.units++
     }
   }
-  // A loaded tile takes 4/3 s, which is not a whole number of ticks. A robot that keeps
-  // moving carries the unused part of its last tick forward, so it averages 0.75 tiles/s.
-  for (const r of s.robots) {
-    const left = r.travelRemaining - tick
-    r.travelCredit = r.travelRemaining > 0 && left < -1e-9 ? -left : 0
-    r.travelRemaining = left > 1e-9 ? left : 0
-  }
+  // Travel rounds up to a whole tick, so a loaded tile takes 1.5 s rather than 4/3 s.
+  // The views interpolate on that basis. Keep the two in step.
+  for (const r of s.robots) r.travelRemaining = Math.max(0,r.travelRemaining-tick)
   requests(s)
   s.time += tick
   return rejected

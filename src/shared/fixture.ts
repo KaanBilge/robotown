@@ -18,7 +18,7 @@ export function sample(mode: Mode = 'hive'): Snapshot {
     robots: [1,2,3,4].map(id => ({
       id, at: [id*2,4], from: [id*2,4], busy: null, busyFor: 0,
       battery: 100, job: null, loaded: false,
-      dock: null, travelRemaining: 0, travelCredit: 0
+      dock: null, travelRemaining: 0
     })),
     requests: [...ids], metrics: { shortage: 0, units: 0, deliveries: 0 }
   }
