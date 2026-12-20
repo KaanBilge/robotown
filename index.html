@@ -3,22 +3,101 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>RoboTown · Dispatch lab</title>
+  <meta name="theme-color" content="#10151e">
+  <title>RoboTown · Factory simulator</title>
 </head>
 <body>
-  <main>
-    <header><strong>ROBOTOWN</strong> / DISPATCH LAB</header>
-    <h1>Assembly floor</h1>
+  <header>
+    <div class="brand">
+      <svg width="37" height="36" viewBox="0 0 38 36" fill="none" aria-hidden="true">
+        <path d="M19 10V5" stroke="#ff8036" stroke-width="3"/>
+        <circle cx="19" cy="4" r="3" fill="#ff8036"/>
+        <rect x="1" y="15" width="36" height="11" rx="3" fill="#ff8036"/>
+        <rect x="5" y="9" width="28" height="23" rx="7" fill="#ff8036"/>
+        <rect x="9" y="14" width="20" height="12" rx="5" fill="#141a23"/>
+        <path d="M15 19v2m8-2v2" stroke="#ffad63" stroke-width="3.4" stroke-linecap="round"/>
+      </svg>
+      RoboTown
+    </div>
+    <span class="subtitle">Factory simulator</span>
     <nav>
-      <button id="hive">Reset · Hive</button>
-      <button id="independent">Reset · Independent</button>
-      <button id="play">Run 4×</button>
-      <button id="rush">Rush F</button>
-      <button id="disconnect">Disconnect Hive</button>
+      <button id="compare"><i data-icon="chart"></i><span>Shift comparison</span></button>
+      <button id="help" class="plain" aria-label="Simulator guide" title="Simulator guide"><i data-icon="help"></i></button>
     </nav>
-    <section id="view"></section>
-    <footer>Starter preview · Dispatch and consumption only. Robot travel and replenishment pending.</footer>
+  </header>
+  <main>
+    <section id="view" aria-label="Factory simulation">
+      <div class="scene">
+        <canvas id="floor" aria-label="Isometric factory with six assembly cells, a warehouse, two chargers and four robots. Use the fleet and inventory lists to select a location."></canvas>
+        <div class="heading">
+          <h1>Factory floor</h1>
+          <span id="status" class="badge"></span>
+        </div>
+        <div class="metrics">
+          <div title="Crates consumed by all cells"><i data-icon="box"></i>Units <b id="units">0</b></div>
+          <div title="Total time spent empty, summed across all six cells"><i data-icon="timer"></i>Shortage <b id="shortage">0 s</b></div>
+        </div>
+        <div id="focus" hidden>
+          <span></span>
+          <button class="plain" title="Clear selection" aria-label="Clear selection"><i data-icon="close"></i></button>
+        </div>
+        <div class="camera">
+          <div class="group">
+            <button id="zoom-out" title="Zoom out" aria-label="Zoom out"><i data-icon="minus"></i></button>
+            <button id="zoom" title="Reset zoom">100%</button>
+            <button id="zoom-in" title="Zoom in" aria-label="Zoom in"><i data-icon="plus"></i></button>
+          </div>
+          <button id="expand" title="Expand floor" aria-label="Expand floor"><i data-icon="expand"></i></button>
+        </div>
+      </div>
+      <div class="transport">
+        <button id="play" class="primary"></button>
+        <button id="reset" title="Reset shift" aria-label="Reset shift"><i data-icon="reset"></i></button>
+        <label class="speed">
+          <select id="speed" aria-label="Simulation speed">
+            <option value="1">1×</option><option value="2">2×</option>
+            <option value="4" selected>4×</option><option value="8">8×</option>
+          </select>
+          <i data-icon="down"></i>
+        </label>
+        <div class="time">
+          <span id="clock">00:00</span>
+          <div class="track" role="progressbar" aria-label="Shift progress" aria-valuemin="0" aria-valuemax="180">
+            <div id="progress"></div>
+            <span class="mark" title="Scheduled rush at 01:00"></span>
+          </div>
+          <span>03:00</span>
+        </div>
+        <button id="rush" title="Double demand at cell F for 45 seconds"><i data-icon="bolt"></i><span>Rush order</span></button>
+      </div>
+    </section>
+    <aside>
+      <section class="dispatch">
+        <h2>Dispatch mode</h2>
+        <div class="modes">
+          <button id="hive" title="Start a fresh Hive-assisted shift"><i data-icon="hive"></i>Hive</button>
+          <button id="independent" title="Start a fresh independent shift"><i data-icon="bot"></i>Independent</button>
+        </div>
+        <div class="connection">
+          <span id="policy"></span>
+          <button class="plain" id="disconnect" title="Disconnect Hive without interrupting current jobs"><i data-icon="unplug"></i>Disconnect</button>
+        </div>
+      </section>
+      <section class="fleet">
+        <h2><i data-icon="bot"></i>Robot fleet<span class="count">4</span></h2>
+        <div id="robots"></div>
+      </section>
+      <section class="inventory">
+        <h2><i data-icon="boxes"></i>Cell inventory<span id="stopped"></span></h2>
+        <div id="cells"></div>
+      </section>
+    </aside>
   </main>
+  <dialog id="dialog" aria-labelledby="title">
+    <button class="plain close" aria-label="Close"><i data-icon="close"></i></button>
+    <h2 id="title"></h2>
+    <div id="content"></div>
+  </dialog>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

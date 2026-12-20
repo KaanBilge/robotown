@@ -5,22 +5,36 @@ import { mount } from './view/index.ts'
 
 const state = sample()
 let running = false
+let speed = 4
+let elapsed = 0
+let last = performance.now()
 const render = mount((action: Command | 'toggle') => {
   if (action === 'toggle') running = !running
   else {
-    if (action.type === 'reset') running = false
+    if (action.type === 'reset') {
+      running = false
+      elapsed = 0
+    }
     command(state,action)
   }
+  last = performance.now()
   refresh()
-})
+}, value => { speed = value })
 function refresh() {
   if (state.time >= duration) running = false
-  render(state,running)
+  render(state, running, elapsed)
 }
 refresh()
-setInterval(() => {
+function frame(now: number) {
   if (running) {
-    step(state)
+    elapsed += Math.max(0, Math.min(0.25, (now - last) / 1000)) * speed
+    while (elapsed >= tick && state.time < duration) {
+      step(state)
+      elapsed -= tick
+    }
     refresh()
   }
-}, tick * 1000 / 4)
+  last = now
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
