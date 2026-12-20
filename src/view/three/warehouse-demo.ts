@@ -4,9 +4,34 @@ import { Replay } from './replay.ts'
 import { createWarehouse, type WarehouseSelection } from './warehouse.ts'
 
 let sim = new Replay()
+let touring = false
 let running = true, speed = 1, elapsed = 0, last = performance.now(), selected: WarehouseSelection = null
 const $ = (id: string) => document.getElementById(id)!
-const scene = createWarehouse($('floor') as HTMLCanvasElement, value => { selected = value })
+const scene = createWarehouse($('floor') as HTMLCanvasElement, value => { selected = value }, showShot)
+
+function showShot(shot: string | null) {
+  if (!shot) touring = false
+  $('tour').textContent = touring ? 'Stop tour' : 'Tour'
+  $('tour').classList.toggle('on', touring)
+  document.querySelectorAll<HTMLButtonElement>('[data-shot]').forEach(b => b.classList.toggle('on', b.dataset.shot === shot))
+}
+$('tour').onclick = () => { touring = !touring; scene.tour(touring ? 'all' : null) }
+document.querySelectorAll<HTMLButtonElement>('[data-shot]').forEach(b => b.onclick = () => { touring = false; scene.tour(b.dataset.shot!) })
+
+/** When the Hive went offline, and the open orders at that moment. */
+let cut = { time: 0, backlog: 0 }
+$('hive').onclick = () => {
+  const online = sim.s.hiveOnline === false
+  sim.setHive(online)
+  cut = { time: sim.s.time, backlog: sim.s.metrics.backlog }
+}
+function showHive(s: WarehouseSnapshot) {
+  const off = s.hiveOnline === false
+  $('hive').textContent = off ? 'Reconnect Hive' : 'Disconnect Hive'
+  $('hive').classList.toggle('off', off)
+  $('offline').hidden = !off
+  if (off) $('offline').textContent = `Hive offline for ${Math.floor(s.time - cut.time)} s. Robots finish their jobs, then choose work alone from their bays. Open orders: ${cut.backlog} then, ${s.metrics.backlog} now.`
+}
 
 $('play').onclick = () => {
   running = !running
@@ -51,6 +76,7 @@ function advance(seconds: number) {
 }
 function show() {
   scene.update(sim.s, selected, elapsed)
+  showHive(sim.s)
   const { metrics: m, time } = sim.s
   $('hud').textContent = `${time.toFixed(0)} s · received ${m.received} · stored ${m.stored} · shipped ${m.shipped} · ` +
     `open orders ${m.backlog} · mean lead ${m.shipped ? (m.leadTime / m.shipped).toFixed(0) : 0} s\n${describe(sim.s, selected)}`

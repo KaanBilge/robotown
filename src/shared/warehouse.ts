@@ -168,6 +168,8 @@ export interface WarehouseSnapshot {
   lifts: RackRobot[]
   /** Next truck arrival time and how many boxes it brings. */
   trucks: { at: number, boxes: Kind[] }[]
+  /** False while the Hive is disconnected. Missing means connected. */
+  hiveOnline?: boolean
   metrics: {
     received: number
     stored: number
@@ -187,6 +189,8 @@ export type WarehouseCommand =
   | { type: 'surge', orders: number }
   /** Bring the next truck forward to now. */
   | { type: 'truck' }
+  /** Disconnect or reconnect the Hive. Robots finish claimed jobs, then choose for themselves. */
+  | { type: 'hive', online: boolean }
 
 // ---------------------------------------------------------------- planning
 

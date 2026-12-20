@@ -2,7 +2,8 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { battery, kinds, sameTile, type Kind, type RackId, type Tile, type WarehouseMap, type WarehouseSnapshot } from '../../shared/warehouse.ts'
 import { label } from './models.ts'
-import { Motion, shelfHeight, size } from './motion.ts'
+import { Motion, shelfHeight, size, type Point } from './motion.ts'
+import { shots, tourPose, type Pose, type Shot } from './tour.ts'
 
 /** What the user clicked: a red robot, a blue rack robot, a box, or nothing. */
 export type WarehouseSelection = { type: 'floor', id: number } | { type: 'lift', rack: RackId } | { type: 'box', id: number } | null
@@ -12,6 +13,11 @@ export interface WarehouseScene {
   update(s: WarehouseSnapshot, selected: WarehouseSelection, elapsed: number): void
   /** Relative zoom: +0.25 zooms in, -0.25 out, 0 restores the default view. Returns the new level (1 = default). */
   zoom(delta: number): number
+  /**
+   * Fly to one named shot, or through all of them on repeat with 'all'. null stops. Dragging,
+   * scrolling or zooming also stops it.
+   */
+  tour(name: string | null): void
   /** Restore the default camera view. */
   reset(): void
   /** Positions of everything that moves, for QA. */
@@ -24,6 +30,8 @@ const red = 0xe5483d, blue = 0x2f7df6, yellow = 0xffd155
 
 const mat = (color: number, opts: Partial<THREE.MeshStandardMaterialParameters> = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: 0.7, metalness: 0.05, ...opts })
+/** The floor fills most of the screen, so it uses a cheaper material. */
+const paintMat = (color: number) => new THREE.MeshLambertMaterial({ color })
 const glow = (color: number, strength = 1.6) => mat(color, { emissive: color, emissiveIntensity: strength })
 const steel = () => mat(0x93a0a8, { metalness: 0.55, roughness: 0.35 })
 
@@ -74,17 +82,17 @@ function ground(map: WarehouseMap) {
   const g = new THREE.Group()
   const { width: w, height: h } = map
   const cx = (w - 1) / 2, cz = (h - 1) / 2
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(w + 60, h + 60), mat(0x20282d, { roughness: 0.95 }))
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(w + 60, h + 60), paintMat(0x20282d))
   floor.rotation.x = -Math.PI / 2
   floor.position.set(cx, -0.01, cz)
   floor.receiveShadow = true
   g.add(floor)
-  block(g, [w + 1, 0.02, h + 0.6], [cx, -0.008, cz], mat(0x343f45, { roughness: 0.95 }), false)
+  block(g, [w + 1, 0.02, h + 0.6], [cx, -0.008, cz], paintMat(0x343f45), false)
 
   const bays = [...map.parking, ...map.ports]
   const lanes = map.lanes.filter(t => !bays.some(b => sameTile(b, t)))
-  repeat(g, [1, 0.01, 1], lanes.map(([x, z]) => [x, 0.006, z]), mat(0x4a565d, { roughness: 0.85 }), false)
-  repeat(g, [0.92, 0.01, 0.92], map.parking.map(([x, z]) => [x, 0.006, z]), mat(0x3d4950, { roughness: 0.9 }), false)
+  repeat(g, [1, 0.01, 1], lanes.map(([x, z]) => [x, 0.006, z]), paintMat(0x4a565d), false)
+  repeat(g, [0.92, 0.01, 0.92], map.parking.map(([x, z]) => [x, 0.006, z]), paintMat(0x3d4950), false)
 
   // Yellow centre line between the two directions, and solid lines along the lane edges.
   const key = (x: number, z: number) => `${x},${z}`
@@ -247,6 +255,34 @@ function ring(inner: number, outer: number) {
   return m
 }
 
+/** The Hive: a beacon over the floor with a link to every robot it guides. */
+function hiveBeacon(map: WarehouseMap, robots: number) {
+  const group = new THREE.Group(), at = new THREE.Vector3((map.width - 1) / 2, 5.6, map.height - 5)
+  const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.42), glow(yellow, 1.4))
+  core.position.copy(at)
+  group.add(core)
+  const online = tag(group, 'HIVE', '#13191d', 1, [at.x, at.y + 0.9, at.z], 'rgba(255,209,85,0.95)')
+  const offline = tag(group, 'HIVE OFFLINE', '#ffffff', 1, [at.x, at.y + 0.9, at.z], 'rgba(200,52,42,0.95)')
+  const geometry = new THREE.BufferGeometry(), points = new THREE.BufferAttribute(new Float32Array(robots * 6), 3)
+  geometry.setAttribute('position', points)
+  const links = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: yellow, transparent: true, opacity: 0.22, depthWrite: false }))
+  links.frustumCulled = false
+  group.add(links)
+  return {
+    group, core,
+    set(connected: boolean, to: Point[]) {
+      online.visible = links.visible = connected
+      offline.visible = !connected
+      const m = core.material as THREE.MeshStandardMaterial
+      m.color.setHex(connected ? yellow : 0x7a2b25)
+      m.emissive.setHex(connected ? yellow : 0x7a2b25)
+      if (!connected) return
+      to.forEach((p, i) => { points.setXYZ(i * 2, at.x, at.y, at.z); points.setXYZ(i * 2 + 1, ...p) })
+      points.needsUpdate = true
+    }
+  }
+}
+
 /** A pile crane: a bridge across the frame, a hoist and a gripper plate. */
 function crane(map: WarehouseMap, color: number, y: number) {
   const g = new THREE.Group(), [, pz] = map.pile.area.at
@@ -289,15 +325,22 @@ function truckModel(map: WarehouseMap) {
 
 // --------------------------------------------------------------- scene
 
+/** Picture quality steps, best first: resolution, and how many frames share one shadow update. */
+const quality = [{ scale: 1, shadows: 1 }, { scale: 0.85, shadows: 2 }, { scale: 0.7, shadows: 2 }, { scale: 0.6, shadows: 3 }]
+
 /**
  * Three.js warehouse. Reads snapshots only and never advances the sim. Positions
  * come from Motion, which the overlap tests check without a browser.
  */
-export function createWarehouse(canvas: HTMLCanvasElement, select: (value: WarehouseSelection) => void): WarehouseScene {
+export function createWarehouse(canvas: HTMLCanvasElement, select: (value: WarehouseSelection) => void,
+  /** Called with the shot on screen when a tour starts, moves on or stops. */
+  toured: (shot: string | null) => void = () => {}): WarehouseScene {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
-  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio))
+  const sharpest = Math.min(2, window.devicePixelRatio)
+  renderer.setPixelRatio(sharpest)
   renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  renderer.shadowMap.type = THREE.PCFShadowMap
+  renderer.shadowMap.autoUpdate = false
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.1
   const scene = new THREE.Scene()
@@ -351,6 +394,7 @@ export function createWarehouse(canvas: HTMLCanvasElement, select: (value: Wareh
   let layout = new THREE.Group()
   let chargers: THREE.MeshStandardMaterial[] = []
   let truck: THREE.Group
+  let hive: ReturnType<typeof hiveBeacon>
   let cranes: Record<'unload' | 'load', ReturnType<typeof crane>>
   const robots = new Map<number, ReturnType<typeof floorRobot>>()
   const lifts = new Map<RackId, ReturnType<typeof rackRobot>>()
@@ -376,7 +420,8 @@ export function createWarehouse(canvas: HTMLCanvasElement, select: (value: Wareh
     chargers = area.chargers
     truck = truckModel(s.map)
     cranes = { unload: crane(s.map, 0xd98a2b, 2.68), load: crane(s.map, yellow, 2.5) }
-    layout.add(ground(s.map), rackModel(s.map), area.group, truck, cranes.unload.group, cranes.load.group)
+    hive = hiveBeacon(s.map, s.floor.length + s.lifts.length)
+    layout.add(hive.group, ground(s.map), rackModel(s.map), area.group, truck, cranes.unload.group, cranes.load.group)
     for (const r of s.floor) {
       const m = floorRobot(r.id)
       for (const o of m.pick) o.userData.select = { type: 'floor', id: r.id }
@@ -428,13 +473,69 @@ export function createWarehouse(canvas: HTMLCanvasElement, select: (value: Wareh
   resize()
 
   let latest: WarehouseSnapshot | null = null
-  let frame = 0
+  let frame = 0, last = 0, frames = 0
+
+  let trip: { list: Shot[], from: Pose, loop: boolean, seconds: number, shot: string } | null = null
+  function tour(name: string | null) {
+    const all = map ? shots(map) : []
+    // Narrow windows need to stand further back to fit the same subject.
+    const fit = Math.max(1, 1.35 / camera.aspect)
+    const back = ({ eye, target }: Pose): Point => [0, 1, 2].map(i => target[i] + (eye[i] - target[i]) * fit) as Point
+    const list = all.filter(s => name === 'all' || s.name === name)
+      .map(s => ({ ...s, eye: back(s), eyeTo: back({ eye: s.eyeTo, target: s.target }) }))
+    if (!list.length) {
+      if (trip) toured(null)
+      trip = null
+      return
+    }
+    trip = { list, loop: name === 'all', seconds: 0, shot: list[0].name, from: { eye: camera.position.toArray(), target: controls.target.toArray() } }
+    toured(trip.shot)
+  }
+  const stopTour = () => tour(null)
+  controls.addEventListener('start', stopTour)
+  function fly(seconds: number) {
+    if (!trip) return
+    trip.seconds += seconds
+    const pose = tourPose(trip.from, trip.list, trip.seconds, trip.loop), { name } = trip.list[pose.shot]
+    camera.position.set(...pose.eye)
+    controls.target.set(...pose.target)
+    if (name !== trip.shot) toured(trip.shot = name)
+    if (pose.done) stopTour()
+  }
+
+  // Lower the picture quality while frames come slowly, and try the next step up again
+  // after a smooth spell. Each failed try doubles the wait, so it does not flicker.
+  let step = 0, spent = 0, counted = 0, smoothFor = 0, patience = 10
+  function adapt(ms: number) {
+    // Long gaps come from a hidden tab, not from a slow picture.
+    if (ms <= 0 || ms > 400) return
+    spent += ms
+    if (++counted < 30) return
+    const mean = spent / counted
+    smoothFor = mean < 18 ? smoothFor + spent / 1000 : 0
+    spent = counted = 0
+    if (mean > 20 && step < quality.length - 1) { step++; patience = Math.min(160, patience * 2) }
+    else if (smoothFor > patience && step > 0) { step--; smoothFor = 0 }
+    else return
+    renderer.setPixelRatio(sharpest * quality[step].scale)
+  }
+
   function loop(t: number) {
     frame = requestAnimationFrame(loop)
+    const ms = last ? t - last : 0
+    last = t
+    adapt(ms)
+    fly(Math.min(0.1, ms / 1000))
     controls.update()
+    renderer.shadowMap.needsUpdate = frames++ % quality[step].shadows === 0
     if (latest) {
       const pulse = 0.5 + 0.5 * Math.sin(t / 160)
-      for (const m of robots.values()) m.bar.quaternion.copy(camera.quaternion)
+      const alone = latest.hiveOnline === false
+      for (const m of robots.values()) {
+        m.bar.quaternion.copy(camera.quaternion)
+        m.led.emissiveIntensity = alone ? 0.3 + 2.5 * pulse : 1.2
+      }
+      hive.core.rotation.y = alone ? 0 : t / 900
       latest.map.ports.forEach((port, i) => {
         const busy = latest!.floor.some(r => r.port === i && sameTile(r.at, port) && !r.travelRemaining)
         chargers[i].emissiveIntensity = busy ? 0.6 + 2.2 * pulse : 0.4
@@ -457,7 +558,7 @@ export function createWarehouse(canvas: HTMLCanvasElement, select: (value: Wareh
       const full = r.battery / battery.full
       m.charge.scale.x = Math.max(0.01, full)
       ;(m.charge.material as THREE.MeshBasicMaterial).color.setHex(r.battery < battery.goCharge ? 0xff4b3a : r.battery < 45 ? 0xffb02e : 0x47e07a)
-      const color = r.port !== null ? 0x47e07a : r.job ? 0xfff2c0 : 0x66737a
+      const color = r.port !== null ? 0x47e07a : s.hiveOnline === false ? 0xff8a1f : r.job ? 0xfff2c0 : 0x66737a
       m.led.color.setHex(color)
       m.led.emissive.setHex(color)
       m.halo.visible = selected?.type === 'floor' && selected.id === r.id
@@ -471,6 +572,8 @@ export function createWarehouse(canvas: HTMLCanvasElement, select: (value: Wareh
       m.arm.position.x = (m.x + p.x - 0.1) / 2
       m.halo.visible = selected?.type === 'lift' && selected.rack === l.rack
     }
+    hive.set(s.hiveOnline !== false, [...[...motion.robots.values()].map((p): Point => [p.x, size.deck, p.z]),
+      ...s.lifts.map((l): Point => [lifts.get(l.rack)!.x, shelfHeight(3) + 0.9, motion.lifts.get(l.rack)!.z])])
     cranes.unload.set(motion.cranes.unload)
     cranes.load.set(motion.cranes.load)
     truck.visible = motion.truck !== null
@@ -500,7 +603,9 @@ export function createWarehouse(canvas: HTMLCanvasElement, select: (value: Wareh
   return {
     update,
     motion,
+    tour,
     zoom(delta) {
+      stopTour()
       level = delta ? Math.min(3, Math.max(0.5, level + delta)) : 1
       view()
       if (delta) {
@@ -509,7 +614,7 @@ export function createWarehouse(canvas: HTMLCanvasElement, select: (value: Wareh
       }
       return level
     },
-    reset() { level = 1; view() },
+    reset() { stopTour(); level = 1; view() },
     dispose() {
       cancelAnimationFrame(frame)
       observer.disconnect()

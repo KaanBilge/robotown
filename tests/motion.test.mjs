@@ -14,15 +14,17 @@ function gap(a, b, w) {
   return best
 }
 
-/** Play the preview at a given speed and 60 frames a second, checking every frame. */
-function run(speed, seconds) {
+/** Play the preview at a given speed and frame rate, checking every frame. `rate` may vary by frame. */
+function run(speed, seconds, rate = () => 60, before = () => {}) {
   const sim = new Replay(), view = new Motion()
   const last = new Map(), seen = new Set(), problems = new Map()
   const note = (what, detail) => { if (!problems.has(what)) problems.set(what, `${what}: ${detail} at ${sim.s.time}`) }
-  let elapsed = 0
+  let elapsed = 0, frame = 0
   while (sim.s.time < seconds) {
-    elapsed += speed / 60
+    const fps = rate(frame++)
+    elapsed += speed / fps
     while (elapsed >= 0.25) {
+      before(sim)
       sim.step()
       elapsed -= 0.25
       for (const p of inconsistencies(sim.s)) note('state', p)
@@ -46,7 +48,7 @@ function run(speed, seconds) {
       if (places.get(a.id)?.at === 'slot' && !moved) continue
       if (a.at[1] < size.pileFloor + size.boxHeight / 2 - 0.02) note('box sinks', where(a))
       // The cranes peak near 12 m/s. Anything faster is a jump.
-      if (moved > 12 * speed / 60 + 0.05) note('box jumps', `${where(a)} from ${before}`)
+      if (moved > 12 * speed / fps + 0.05) note('box jumps', `${where(a)} from ${before}`)
       for (const b of boxes) {
         if (b.id === a.id) continue
         const d = a.at.map((v, i) => Math.abs(v - b.at[i]))
@@ -73,6 +75,41 @@ for (const [speed, seconds] of [[1, 120], [8, 300]]) {
     for (const place of ['truck', 'pile', 'floor', 'pad', 'lift', 'slot', 'shipped']) assert.ok(seen.has(place), `never saw a box at ${place}`)
   })
 }
+
+for (const [name, rate] of [['30', () => 30], ['10', () => 10], ['uneven', i => [60, 60, 12, 60, 25, 10, 60][i % 7]],
+  ['jittery', i => 1000 / (16 + (i * 7919 % 101) / 70) / (i * 31 % 9 ? 1 : 2)]]) {
+  test(`boxes stay on their robots at 8x and ${name} frames a second`, () => {
+    assert.deepEqual(run(8, 300, rate).problems, [])
+  })
+}
+
+test('without the Hive robots finish their jobs, keep shipping more slowly, and recover', () => {
+  const cut = sim => {
+    if (sim.s.time === 60) sim.setHive(false)
+    if (sim.s.time === 420) sim.setHive(true)
+  }
+  const { problems } = run(8, 480, () => 60, cut)
+  assert.deepEqual(problems, [])
+
+  const guided = new Replay(), alone = new Replay()
+  const step = () => { for (const sim of [guided, alone]) sim.step() }
+  while (alone.s.time < 60) step()
+  alone.setHive(false)
+  const claimed = alone.s.floor.filter(r => r.job).map(r => [r.id, JSON.stringify(r.job)])
+  assert.ok(claimed.length > 0)
+  step()
+  for (const [id, job] of claimed) {
+    const now = alone.s.floor.find(r => r.id === id).job
+    assert.ok(now === null || JSON.stringify(now) === job, `R${id} dropped its job`)
+  }
+  while (alone.s.time < 420) step()
+  assert.ok(alone.s.metrics.shipped > 20)
+  assert.ok(alone.s.metrics.shipped < guided.s.metrics.shipped)
+  assert.ok(alone.s.metrics.backlog > guided.s.metrics.backlog)
+  alone.setHive(true)
+  while (alone.s.time < 780) step()
+  assert.ok(alone.s.metrics.backlog <= guided.s.metrics.backlog + 2)
+})
 
 test('the preview driver keeps shipping and never strands a robot', t => {
   const sim = new Replay()

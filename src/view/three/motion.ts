@@ -15,6 +15,8 @@ export const size = {
 }
 const half = size.boxHeight / 2
 const dt = 1 / 90
+/** Frames that cover more simulated seconds than this place boxes directly: see `settle`. */
+const coarse = 0.15
 export const shelfHeight = (level: number) => size.shelf + level * size.pitch
 
 const ease = (t: number, from: number, to: number) => {
@@ -334,6 +336,8 @@ export class Motion {
     if (p.at === 'floor') {
       const r = s.floor.find(r => r.id === p.robot)!, pose = this.robots.get(r.id)!
       rec.yaw = pose.yaw
+      // The crane has set it down, even if no frame showed the last few centimetres.
+      if (!thing.body) thing.at = [pose.x, size.deck + half + 0.005, pose.z]
       if (r.busy !== 'drop' || !r.job) return this.rest(rec, pose.x, pose.z, size.deck)
       const { job } = r
       const to = job.type === 'inbound' ? s.map.racks.find(k => k.id === job.rack)!.pad : [r.at[0], r.at[1] + 1]
@@ -348,8 +352,30 @@ export class Motion {
     this.rest(rec, ship[0], out, size.deck)
   }
 
+  /**
+   * A slow frame at high speed skips whole moves, so a deck would slide out from under
+   * its box before gravity is done. Every guided box knows the surface it rests on, so
+   * put decks and boxes where the snapshot says and carry on from there.
+   */
+  private settle() {
+    for (const [id, deck] of this.decks) {
+      const p = this.robots.get(id)!
+      deck.position.x = p.x
+      deck.position.z = p.z
+      deck.velocity.setZero()
+      deck.aabbNeedsUpdate = true
+    }
+    for (const { thing: { body, target } } of this.recs.values()) {
+      if (!body || !target || (body.sleepState === Body.SLEEPING && body.position.x === target[0] && body.position.z === target[2])) continue
+      body.position.set(target[0], target[1] + half, target[2])
+      body.velocity.setZero()
+      body.aabbNeedsUpdate = true
+    }
+  }
+
   private simulate(steps: number) {
-    if (steps > 0) {
+    if (steps * dt > coarse) this.settle()
+    else if (steps > 0) {
       const span = steps * dt
       for (const [id, deck] of this.decks) {
         const p = this.robots.get(id)!

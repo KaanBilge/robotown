@@ -9,13 +9,24 @@
     canvas { display:block; width:100vw; height:100vh }
     nav { position:fixed; top:12px; left:12px; display:flex; gap:6px; flex-wrap:wrap; align-items:center }
     button { padding:8px 12px; border:0; border-radius:5px; font:600 14px system-ui; cursor:pointer; background:#2b363c; color:#eff4f4 }
+    #demo { order:1; flex-basis:100%; display:flex; gap:6px; flex-wrap:wrap }
+    #hive.off { background:#c8342a }
+    #offline { position:fixed; top:108px; left:12px; max-width:330px; margin:0; padding:8px 12px; border-radius:5px; background:#c8342af0; line-height:1.4 }
+    #offline[hidden] { display:none }
+    @media (max-width:720px) { #offline { top:192px } }
     button.on { background:#ffd155; color:#13191d }
     output { position:fixed; left:12px; bottom:12px; font:13px ui-monospace, monospace; line-height:1.5; white-space:pre-line; background:#13191de0; padding:8px 12px; border-radius:5px }
   </style>
 </head>
 <body>
+  <p id="offline" role="status" hidden></p>
   <canvas id="floor" aria-label="3D warehouse with four racks, ten red floor robots and four blue rack robots"></canvas>
   <nav>
+    <div id="demo">
+      <button id="tour">Tour</button>
+      <button data-shot="Overview">Overview</button><button data-shot="Delivery">Delivery</button><button data-shot="Racks">Racks</button><button data-shot="Charging">Charging</button><button data-shot="Shipping">Shipping</button>
+      <button id="hive">Disconnect Hive</button>
+    </div>
     <button id="play" class="on">Pause</button>
     <button data-speed="1" class="on">1×</button><button data-speed="4">4×</button><button data-speed="8">8×</button>
     <button id="reset">Reset</button>

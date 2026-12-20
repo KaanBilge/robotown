@@ -25,6 +25,9 @@ export class Replay {
   private nextBox = Math.max(...this.s.boxes.map(b => b.id)) + 1
   private unload = 0
 
+  /** Disconnect or reconnect the Hive. */
+  setHive(online: boolean) { this.s.hiveOnline = online }
+
   private box(id: number) { return this.s.boxes.find(b => b.id === id)! }
   private rack(id: RackId) { return this.s.map.racks.find(r => r.id === id)! }
 
@@ -60,6 +63,46 @@ export class Replay {
   private order(box: number) { return this.s.orders.find(o => o.box === box && o.status !== 'shipped') }
 
   private assign() {
+    if (this.s.hiveOnline === false) this.assignAlone()
+    else this.assignHive()
+    this.charge()
+  }
+
+  /**
+   * Without the Hive, claimed jobs carry on, but nobody plans ahead. A robot takes new
+   * work only once it is back in its bay. Each rack robot works through the orders it can
+   * fill one at a time, and inbound boxes go to whichever rack is nearest the pile.
+   */
+  private assignAlone() {
+    const s = this.s
+    const free = () => s.floor.filter(r => !r.job && r.port === null && !r.busy && !r.travelRemaining && r.battery >= battery.goCharge &&
+      sameTile(r.at, this.drive.get(r.id)!.home))
+    const nearest = (to: Tile): FloorRobot | undefined =>
+      free().sort((a, b) => this.distance(a.at, to) - this.distance(b.at, to) || a.id - b.id)[0]
+    const taken = new Set(s.orders.map(o => o.box))
+    for (const l of s.lifts) {
+      if (this.pads.get(l.rack) || l.task) continue
+      const loaded = s.floor.find(r => r.job?.type === 'inbound' && r.job.rack === l.rack && r.carrying !== null && !r.busy)
+      if (loaded && this.lastUse.get(l.rack) !== 'inbound') { this.claim(l.rack, 'inbound', loaded.carrying!); continue }
+      // Orders the Hive had already given this rack come first, then the oldest it can fill.
+      const here = (o: Order) => s.boxes.find(b => b.kind === o.kind && b.place.at === 'slot' && b.place.slot.rack === l.rack && !taken.has(b.id))
+      const order = s.orders.find(o => o.status === 'fetching' && this.rackOf(o) === l.rack) ?? s.orders.find(o => o.status === 'open' && here(o))
+      const robot = order && !s.floor.some(r => r.job?.type === 'outbound' && r.job.rack === l.rack) && nearest(this.rack(l.rack).padService)
+      if (order && robot) {
+        if (order.box === null) { order.box = here(order)!.id; order.status = 'fetching'; taken.add(order.box) }
+        this.claim(l.rack, 'outbound', order.box)
+        l.task = { type: 'fetch', box: order.box, order: order.id }
+        robot.job = { type: 'outbound', order: order.id, rack: l.rack }
+      } else if (loaded) this.claim(l.rack, 'inbound', loaded.carrying!)
+    }
+    const b = s.boxes.find(b => b.place.at === 'pile' && !s.floor.some(r => r.job?.type === 'inbound' && r.job.box === b.id))
+    const rack = s.map.racks.filter(q => !s.floor.some(r => r.job?.type === 'inbound' && r.job.rack === q.id))
+      .sort((a, c) => this.distance(s.map.pile.service, a.padService) - this.distance(s.map.pile.service, c.padService))[0]
+    const robot = b && rack && nearest(s.map.pile.service)
+    if (robot) robot.job = { type: 'inbound', box: b.id, rack: rack.id }
+  }
+
+  private assignHive() {
     const s = this.s
     const taken = new Set(s.orders.map(o => o.box))
     for (const o of s.orders) if (o.box === null) {
@@ -96,6 +139,10 @@ export class Replay {
       if (!rack || !robot) break
       robot.job = { type: 'inbound', box: b.id, rack }
     }
+  }
+
+  private charge() {
+    const s = this.s
     for (const r of s.floor) if (!r.job && r.port === null && !r.busy && r.battery < battery.goCharge) {
       const port = s.map.ports.findIndex((_, i) => !s.floor.some(o => o.port === i))
       if (port >= 0) r.port = port
