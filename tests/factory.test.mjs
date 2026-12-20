@@ -163,12 +163,11 @@ test('a headless shift runs all 720 ticks and repeats exactly', () => {
   const idle = { planner: () => [] }
   const first = runShift('independent',idle)
   assert.deepEqual(first,runShift('independent',idle))
-  // Unsupplied cells finish their 24 starting crates, then stop at 33, 46, 59, 40, 53 and
-  // 63 s. F would last until 66 s, but the rush at 60 s speeds up its final crate.
-  assert.deepEqual(first,{ mode: 'independent', shortage: 786, units: 24, deliveries: 0, rejected: 0 })
+  // Unsupplied cells finish their 24 starting crates, then stop at 30, 42, 54, 36, 48 and 60 s.
+  assert.deepEqual(first,{ mode: 'independent', shortage: 810, units: 24, deliveries: 0, rejected: 0 })
 
   const starved = runShift('independent',{ ...idle, setup: s => { s.cells[5].stock = 0 } })
-  assert.deepEqual(starved,{ mode: 'independent', shortage: 849, units: 20, deliveries: 0, rejected: 0 })
+  assert.deepEqual(starved,{ mode: 'independent', shortage: 870, units: 20, deliveries: 0, rejected: 0 })
 
   for (const mode of ['independent','hive']) {
     const result = runShift(mode)
