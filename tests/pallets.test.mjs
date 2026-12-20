@@ -20,7 +20,7 @@ test('gravity settles four dynamic crates on a moving deck without penetration',
 
 test('the same four crates travel to an empty cell, settle, and get consumed one at a time', () => {
   const s = sample('independent')
-  const [robot] = s.robots
+  const robot = s.robots[3] // short approach from the east side of the one-way loop
   const [cell] = s.cells
   s.cells = [cell]
   s.robots = [robot]

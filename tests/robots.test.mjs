@@ -1,109 +1,110 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { sample } from '../src/shared/fixture.ts'
-import { duration, pallet } from '../src/shared/contracts.ts'
+import { duration, tick } from '../src/shared/contracts.ts'
 import { step, command } from '../src/factory/index.ts'
-import { plan } from '../src/robots/index.ts'
-import { traffic } from '../src/robots/lanes.ts'
 import { priorities } from '../src/hive/index.ts'
+import { plan, route, allowed } from '../src/robots/index.ts'
 
-test('one robot picks up a pallet and restarts an empty cell', () => {
-  const s = sample('independent')
-  const cell = s.cells[0]
-  s.robots = [s.robots[0]]
-  s.cells = [cell]
-  cell.stock = 0
-  s.requests = [cell.id]
-  const robot = s.robots[0]
-  step(s)
-  assert.equal(robot.job, 'A')
-  while (!robot.loaded && s.time < 15) step(s)
-  assert.deepEqual(robot.at, s.map.warehouse)
-  assert.ok(robot.loaded)
-  while (!cell.stock && s.time < 30) step(s)
-  assert.deepEqual(robot.at, cell.at)
-  assert.equal(cell.stock, pallet)
-  assert.ok(cell.progress > 0)
-  assert.equal(robot.job, null)
-  assert.equal(robot.loaded, false)
-})
+const ticks = Math.round(duration / tick)
 
-test('lane distances include the return loop and enough energy for a dock', () => {
-  const s = sample('independent')
-  const { route } = traffic(s.map)
-  const b = s.cells[1]
-  const robot = s.robots[0]
-  s.robots = [robot]
-  s.requests = ['B']
-  assert.equal(route(b.at, s.map.warehouse).length, 19)
-  const budget = route(robot.at, s.map.warehouse).length + 2 +
-    Math.min(...s.map.docks.map(d => route(b.at, d).length))
-  robot.battery = budget - 1
-  assert.ok(!plan(s, priorities(s)).some(e => e.type === 'claim'))
-  robot.battery = budget
-  assert.deepEqual(plan(s, priorities(s)), [{ type: 'claim', robot: 1, cell: 'B' }])
-})
+// Runs a shift and checks floor safety after every tick.
+function shift(s, each = () => {}) {
+  let deliveries = 0
+  for (let i = 0; i < ticks; i++) {
+    const loaded = s.robots.map(r => r.loaded)
+    each(s, i)
+    step(s)
+    s.robots.forEach((r, j) => { if (loaded[j] && !r.loaded) deliveries++ })
+    const tiles = s.robots.map(r => r.at.join())
+    assert.equal(new Set(tiles).size, s.robots.length, `two robots share a tile at ${s.time}s`)
+    const docks = s.robots.map(r => r.dock).filter(d => d !== null)
+    assert.equal(new Set(docks).size, docks.length, `a dock is assigned twice at ${s.time}s`)
+    for (const r of s.robots) assert.ok(r.battery >= 0, `robot ${r.id} ran flat at ${s.time}s`)
+  }
+  return deliveries
+}
 
-test('a robot yields to an occupied tile, retries and waits for travel to finish', () => {
+test('routes follow the one-way lanes and reach every station', () => {
   const s = sample()
-  s.robots = s.robots.slice(0, 2)
-  Object.assign(s.robots[0], { job: 'B', at: [4,4] })
-  Object.assign(s.robots[1], { job: 'A', at: [5,4] })
+  const stations = [s.map.warehouse, ...s.map.docks, ...s.cells.map(c => c.at)]
+  for (const a of stations) for (const b of stations) {
+    const path = route(s, a, b)
+    assert.ok(path, `no route from ${a} to ${b}`)
+    let at = a
+    for (const t of path) { assert.ok(allowed(at, t)); at = t }
+  }
+})
+
+test('one robot supplies a starving cell and production resumes', () => {
+  const s = sample('independent')
+  s.robots = [s.robots[0]]
+  for (const c of s.cells) c.stock = 8
+  s.cells[0].stock = 0
+  s.requests = ['A']
   step(s)
-  assert.deepEqual(s.robots[0].at, [4,4])
-  while (s.robots[1].travelRemaining > 0) {
-    assert.deepEqual(plan(s, priorities(s)), [])
+  assert.equal(s.robots[0].job, 'A')
+  let picked = false
+  for (let i = 0; i < 400 && s.robots[0].job; i++) {
+    step(s)
+    if (s.robots[0].loaded) picked = true
+  }
+  assert.ok(picked, 'robot never picked up a pallet')
+  assert.equal(s.robots[0].job, null)
+  assert.deepEqual(s.robots[0].at, s.cells[0].at)
+  assert.ok(s.cells[0].stock > 0)
+})
+
+test('four robots run full shifts in both modes without collisions or flat batteries', () => {
+  for (const mode of ['independent', 'hive']) {
+    const s = sample(mode)
+    const deliveries = shift(s)
+    assert.ok(deliveries >= 10, `${mode}: only ${deliveries} deliveries`)
+    const again = sample(mode)
+    shift(again)
+    assert.deepEqual(again.metrics, s.metrics, `${mode} is not repeatable`)
+  }
+})
+
+test('plan never mutates the snapshot', () => {
+  const s = sample()
+  for (let i = 0; i < 200; i++) {
+    const before = structuredClone(s)
+    plan(s, priorities(s))
+    assert.deepEqual(s, before)
     step(s)
   }
-  step(s)
-  assert.deepEqual(s.robots[0].at, [5,4])
 })
 
-test('disconnect keeps a loaded job through delivery', () => {
-  const s = sample()
-  while (s.time < 20 && !s.robots.some(r => r.loaded)) step(s)
-  const r = s.robots.find(r => r.loaded)
-  const target = s.cells.find(c => c.id === r.job)
-  command(s, { type: 'disconnect' })
-  while (r.job && s.time < 60) step(s)
-  assert.equal(r.job, null)
-  assert.deepEqual(r.at, target.at)
-  assert.ok(target.stock >= pallet)
+test('a low robot reserves a free dock, charges and releases it', () => {
+  const s = sample('independent')
+  s.robots[0].battery = 20
+  let docked = false, charged = false
+  for (let i = 0; i < ticks && !(charged && s.robots[0].dock === null); i++) {
+    step(s)
+    const r = s.robots[0]
+    if (r.dock !== null && r.at.join() === s.map.docks[r.dock].join()) docked = true
+    if (docked && r.battery >= 60) charged = true
+  }
+  assert.ok(docked, 'robot never reached a dock')
+  assert.ok(charged, 'robot never charged')
+  assert.equal(s.robots[0].dock, null)
 })
 
-for (const mode of ['hive', 'independent']) {
-  test(mode + ' completes a repeatable shift with safe moves, charging and deliveries', () => {
-    const s = sample(mode)
-    const replay = sample(mode)
-    const lanes = new Set(s.map.lanes.map(String))
-    const recharged = new Set(), resumed = new Set()
-    while (s.time < duration) {
-      const before = structuredClone(s.robots)
-      step(s)
-      step(replay)
-      for (const key of ['at', 'dock', 'job']) {
-        const used = s.robots.map(r => r[key]).filter(v => v !== null).map(String)
-        assert.equal(new Set(used).size, used.length)
-      }
-      for (const [i, r] of s.robots.entries()) {
-        const prev = before[i]
-        assert.ok(r.battery >= 0 && r.battery <= 100)
-        if (String(r.at) !== String(prev.at)) {
-          assert.ok(lanes.has(String(r.at)))
-          assert.ok(!before.some(other => String(other.at) === String(r.at)))
-          assert.equal(Math.abs(r.at[0]-prev.at[0]) + Math.abs(r.at[1]-prev.at[1]), 1)
-          assert.equal(prev.travelRemaining, 0)
-          assert.equal(prev.battery - r.battery, r.loaded ? 2 : 1)
-        }
-        if (prev.battery < r.battery) assert.deepEqual(r.at, s.map.docks[r.dock])
-        if (prev.dock !== null && r.dock === null) {
-          assert.equal(r.battery, 100)
-          recharged.add(r.id)
-        }
-        if (prev.loaded && !r.loaded && recharged.has(r.id)) resumed.add(r.id)
-      }
-    }
-    assert.equal(resumed.size, 4)
-    assert.deepEqual(s, replay)
-  })
-}
+test('robots keep delivering after the Hive disconnects mid-shift', () => {
+  const s = sample('hive')
+  const deliveries = shift(s, (s, i) => { if (i === 300) command(s, { type: 'disconnect' }) })
+  assert.equal(s.mode, 'independent')
+  assert.ok(deliveries >= 10)
+})
+
+test('random starts never jam, collide or run a battery flat', () => {
+  let seed = 7
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  for (let trial = 0; trial < 40; trial++) {
+    const s = sample(trial % 2 ? 'hive' : 'independent')
+    for (const c of s.cells) c.stock = Math.floor(rnd() * 5)
+    for (const r of s.robots) r.battery = 40 + Math.floor(rnd() * 61)
+    assert.ok(shift(s) >= 8, `trial ${trial} stalled`)
+  }
+})

@@ -51,7 +51,7 @@ These are starting values for the demo. Tune travel and consumption together bef
 
 Use the same navigation, battery rules and reservations in every mode. Resolve simultaneous claims in robot ID order and retry after a failed claim. Reserve the next tile before moving and yield when occupied. Use one-way aisles to limit deadlocks.
 
-On this floor, robots leave the central junction along the spine, head outward along the warehouse or charging row, then return via the outside aisles. Dispatch uses shortest paths along these arrows. Robots share the approach to the chargers and reserve a dock at the fork, so a robot waiting for a reservation cannot block the ones behind it from reaching their reserved docks.
+Robots head out from the warehouse, descend the outside aisles and return up the central aisle. The middle row runs west and the charging row leads inward. The planner allows short detours and budgets 15 extra battery units for each trip. A robot can leave a charger at 60% when work or another robot is waiting. An arriving robot can hand its reservation to a robot already at the dock.
 
 ### Intelligence milestone
 

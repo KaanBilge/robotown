@@ -53,7 +53,7 @@ Every event is refused while the robot is travelling or in the middle of a trans
 | pickup, deliver | Same conditions as the start events, applied at once. The factory emits these itself when a transfer finishes. Scripts may use them directly. |
 | reserveDock | The robot has no job and no dock, the index exists and no robot holds that dock. |
 | charge | The robot stands on the dock it reserved. |
-| releaseDock | The robot stands on the dock it reserved and the battery is at 100. |
+| releaseDock | The robot stands on the dock it reserved with at least 60 battery. A robot that has not arrived may also release, when another robot with no job, no dock and less than 100 battery is already standing on that dock. |
 
 A tile is occupied for the whole tick by any robot that starts the tick on it, and stays occupied until a robot leaving it has finished travelling. A follower can therefore enter only after the leader arrives at its next tile.
 

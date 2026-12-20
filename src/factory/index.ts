@@ -1,7 +1,7 @@
 import { cycleSeconds, duration, pallet, tick, transferSeconds, type Command, type Event, type Mode, type Rejection, type Result, type Snapshot } from '../shared/contracts.ts'
 import { sample } from '../shared/fixture.ts'
 import { priorities, shortageDelta } from '../hive/index.ts'
-import { plan } from '../robots/index.ts'
+import { plan, leaveDockAt } from '../robots/index.ts'
 import { sameTile, traffic } from '../robots/lanes.ts'
 
 export type Planner = (s: Snapshot) => Event[]
@@ -85,12 +85,19 @@ function perform(s: Snapshot, e: Event, occupied: Set<string>): string | null {
       if (s.robots.some(other => other.dock === e.index)) return 'dock taken'
       r.dock = e.index
       return null
-    case 'releaseDock':
+    case 'releaseDock': {
       if (r.dock === null) return 'no dock reserved'
-      if (!sameTile(r.at,s.map.docks[r.dock])) return 'not at the reserved dock'
-      if (r.battery !== 100) return 'not fully charged'
+      const dock = s.map.docks[r.dock]
+      // A robot still on its way gives its reservation to one already waiting on the dock.
+      const handover = s.robots.some(other => other !== r && !other.job && !other.travelRemaining &&
+        other.dock === null && other.battery < 100 && sameTile(other.at,dock))
+      if (!handover) {
+        if (!sameTile(r.at,dock)) return 'not at the reserved dock'
+        if (r.battery < leaveDockAt) return 'not charged enough to leave'
+      }
       r.dock = null
       return null
+    }
     case 'charge':
       if (r.dock === null) return 'no dock reserved'
       if (!sameTile(r.at,s.map.docks[r.dock])) return 'not at the reserved dock'
